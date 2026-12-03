@@ -1,0 +1,15 @@
+2026-11-30T05:00:00+00:00 day-a #2 {"action": "dispatch", "issue": 2, "runner": "codex", "model": "gpt-6.2-sol"}
+2026-11-30T05:01:00Z day-a #2 start author=codex:gpt-6.2-sol reviewer=claude:sonnet
+2026-11-30T05:05:00Z day-a #2 DONE pr=https://example.invalid/pull/1 Review: Titiz on the PR.
+2026-11-30T13:44:00+00:00 day-a fix-one {"action": "fix", "runner": "codex", "model": "gpt-6.2-sol"}
+2026-11-30T13:45:00Z day-a fix-one queued
+2026-11-30T13:55:00Z day-a fix-one start runner=codex model=gpt-6.2-sol branch=topic/day-a
+2026-11-30T14:01:00Z day-a #2 WARN outcome comment failed
+2026-11-30T14:02:00Z day-a fix-one unexpected
+2026-11-30T14:05:00Z day-a fix-one end rc=0
+2026-11-30T14:06:00Z day-a fix-one pushed commits=1 head=abc123
+2026-11-30T15:00:00Z event-only start runner=codex model=gpt-6.2-sol
+2026-11-30T15:05:00Z event-only end rc=0
+2026-12-01T04:58:00Z night-a fix-two start runner=claude model=sonnet branch=topic/night-a
+2026-12-01T05:05:00Z night-a fix-two end rc=1
+unparsable line

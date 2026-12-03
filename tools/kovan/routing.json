@@ -1,0 +1,34 @@
+{
+  "runners": {
+    "codex": {"provider": "codex", "windows": ["five_hour", "seven_day"]},
+    "agy": {"provider": "antigravity", "windows": ["gemini-5h", "gemini-weekly"]},
+    "opencode": {"provider": null},
+    "claude-code": {"provider": "anthropic"},
+    "orchestrator": {"provider": "anthropic"},
+    "titiz": {"provider": null}
+  },
+  "models": {
+    "deepseek": {"runner": "opencode", "model": "opencode-go/deepseek-v4.1-flash"},
+    "mimo": {"runner": "opencode", "model": "opencode-go/mimo-v2.6-flash", "restriction": "trial, one-file specs only"},
+    "luna": {"runner": "codex", "model": "gpt-6-luna"},
+    "sol": {"runner": "codex", "model": "gpt-6.2-sol"},
+    "hydrogen": {"runner": "agy", "model": "gemini-4-hydrogen-high"},
+    "neon": {"runner": "agy", "model": "gemini-4-neon-medium"},
+    "haiku": {"runner": "claude-code", "model": "Haiku subagent"},
+    "sonnet": {"runner": "claude-code", "model": "Sonnet subagent"},
+    "opus": {"runner": "claude-code", "model": "Opus subagent"},
+    "orchestrator": {"runner": "orchestrator", "model": "orchestrator"},
+    "titiz": {"runner": "titiz", "model": "Titiz"}
+  },
+  "tasks": {
+    "exact-spec": {"dispatchable": true, "executors": ["deepseek"], "fallback": "mimo", "escalation": ["luna", "sol"]},
+    "small-review-fix": {"dispatchable": true, "executors": ["deepseek"], "fallback": "haiku", "escalation": ["sonnet"]},
+    "bulk-mechanical": {"dispatchable": false, "executors": ["haiku"], "fallback": "deepseek", "escalation": []},
+    "mechanical-multi-file": {"dispatchable": true, "executors": ["luna", "haiku"], "fallback": "deepseek", "escalation": ["sol"]},
+    "web-research": {"dispatchable": false, "executors": ["sonnet"], "fallback": null, "escalation": []},
+    "needs-judgment": {"dispatchable": true, "executors": ["sol", "neon"], "fallback": "sonnet", "escalation": ["opus"]},
+    "hard-problem": {"dispatchable": true, "executors": ["opus"], "fallback": null, "escalation": ["orchestrator"]},
+    "orchestrator-only": {"dispatchable": false, "executors": ["orchestrator"], "fallback": null, "escalation": []},
+    "pr-review": {"dispatchable": false, "executors": ["titiz"], "fallback": null, "escalation": []}
+  }
+}

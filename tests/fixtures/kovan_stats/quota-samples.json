@@ -1,0 +1,7 @@
+[
+  {"metric":{"provider":"codex","quota_type":"five_hour"},"values":[[90,"12"],[120,"15"],[150,"21"],[180,"22"],[210,"23"]]},
+  {"metric":{"provider":"codex","quota_type":"seven_day"},"values":[[90,"98"],[120,"99"],[150,"0"],[180,"2"]]},
+  {"metric":{"provider":"codex","quota_type":"missing_after"},"values":[[90,"10"],[120,"11"]]},
+  {"metric":{"provider":"codex","quota_type":"duplicate"},"values":[[90,"10"],[180,"11"]]},
+  {"metric":{"provider":"codex","quota_type":"duplicate"},"values":[[90,"10"],[180,"12"]]}
+]

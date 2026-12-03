@@ -1,0 +1,96 @@
+# Source
+
+The files under `tools/kovan`, `tests`, `scripts/ci`, `decisions` and `docs`
+were copied unchanged from `yesvus/ops` at commit
+`d9d15f1bc41ae1cf3c983d24c152a9f348366873`.
+
+`yesvus/ops` stays the source of truth until cutover. When `tools/kovan/`
+changes in ops before cutover, re-sync by copying the same paths from the newer
+ops commit and updating this file (commit hash and path list).
+
+## Copied paths (77)
+
+- `decisions/2026-11-27-agent-economics-and-dispatch.md`
+- `decisions/2026-11-27-check-in-operating-model.md`
+- `decisions/2026-11-27-daily-orchestrator-loop.md`
+- `decisions/2026-11-27-vendor-neutral-orchestration.md`
+- `decisions/2026-11-28-day-and-night-shifts.md`
+- `decisions/2026-11-30-security-findings-and-risk-tiers.md`
+- `docs/kovan-stats/README.md`
+- `docs/kovan/bottleneck-metrics.md`
+- `docs/rfcs/0019-kovan-agent-orchestration.md`
+- `scripts/ci/pr_risk_floor.py`
+- `tests/fixtures/kovan_stats/events.log`
+- `tests/fixtures/kovan_stats/merged-prs.txt`
+- `tests/fixtures/kovan_stats/outcomes.jsonl`
+- `tests/fixtures/kovan_stats/quota-samples.json`
+- `tests/fixtures/kovan_stats/rounds.jsonl`
+- `tests/test_kovan_capacity.py`
+- `tests/test_kovan_dispatch_job.py`
+- `tests/test_kovan_eta.py`
+- `tests/test_kovan_github_broker.py`
+- `tests/test_kovan_job_usage.py`
+- `tests/test_kovan_jobs.py`
+- `tests/test_kovan_metrics.py`
+- `tests/test_kovan_notify_inbox.py`
+- `tests/test_kovan_notify_owner.py`
+- `tests/test_kovan_push_destination.py`
+- `tests/test_kovan_push_guard.py`
+- `tests/test_kovan_record_subagent.py`
+- `tests/test_kovan_repositories.py`
+- `tests/test_kovan_routing.py`
+- `tests/test_kovan_run_accounting.py`
+- `tests/test_kovan_run_accounting_shell.py`
+- `tests/test_kovan_run_fix.py`
+- `tests/test_kovan_run_fix_broker.py`
+- `tests/test_kovan_run_fix_inbox.py`
+- `tests/test_kovan_run_fix_outcome_text.py`
+- `tests/test_kovan_run_job.py`
+- `tests/test_kovan_run_job_area_labels.py`
+- `tests/test_kovan_run_job_base.py`
+- `tests/test_kovan_run_job_broker.py`
+- `tests/test_kovan_run_job_outcome_text.py`
+- `tests/test_kovan_run_job_pr.py`
+- `tests/test_kovan_run_job_risk_floor.py`
+- `tests/test_kovan_run_job_setup.py`
+- `tests/test_kovan_run_job_suffix.py`
+- `tests/test_kovan_run_job_usage.py`
+- `tests/test_kovan_stalls.py`
+- `tests/test_kovan_stats.py`
+- `tests/test_kovan_sweep_tmp.py`
+- `tests/test_kovan_tiers.py`
+- `tests/test_kovan_wait.py`
+- `tests/test_pr_risk_floor.py`
+- `tools/kovan/README.md`
+- `tools/kovan/__init__.py`
+- `tools/kovan/accounting.sh`
+- `tools/kovan/capacity.py`
+- `tools/kovan/dispatch-job.sh`
+- `tools/kovan/eta.py`
+- `tools/kovan/github_broker.py`
+- `tools/kovan/job_usage.py`
+- `tools/kovan/jobs.py`
+- `tools/kovan/kgh`
+- `tools/kovan/metrics.py`
+- `tools/kovan/notify-inbox.sh`
+- `tools/kovan/notify-owner.sh`
+- `tools/kovan/record_subagent.py`
+- `tools/kovan/repository.sh`
+- `tools/kovan/requirements.txt`
+- `tools/kovan/routing.json`
+- `tools/kovan/routing.py`
+- `tools/kovan/run-fix.sh`
+- `tools/kovan/run-job.sh`
+- `tools/kovan/run_accounting.py`
+- `tools/kovan/server.py`
+- `tools/kovan/stalls.py`
+- `tools/kovan/stats.py`
+- `tools/kovan/sweep-tmp.sh`
+- `tools/kovan/tiers.py`
+
+## Extra paths needed by the tests
+
+These were not in the original 77-path list; the tests failed without them.
+
+- `tests/fixtures/kovan_stats/github-data.json` (fixture for `test_kovan_stats.py`)
+- `docs/agents/roster.md` (read by `test_kovan_routing.py`)
