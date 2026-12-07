@@ -1,0 +1,330 @@
+[
+  {
+    "repo": "example/app",
+    "number": 102,
+    "title": "Ready todo, first by position",
+    "status": "Todo",
+    "position": 2,
+    "labels": [
+      "P1"
+    ],
+    "body": "```kovan-scope\nrunner: opencode\nmodel: opencode-go/deepseek-v4.1-flash\nallowed_files:\n  - tools/example.py\nacceptance:\n  - python -m unittest tests.test_example\nstop: acceptance fails\ncommit: kovan: example change (#6)\n```\n",
+    "has_open_pr": false
+  },
+  {
+    "repo": "example/app",
+    "number": 105,
+    "title": "Waiting Human item",
+    "status": "Waiting Human",
+    "position": 3,
+    "labels": [
+      "P1"
+    ],
+    "body": "```kovan-scope\nrunner: opencode\nmodel: opencode-go/deepseek-v4.1-flash\nallowed_files:\n  - tools/example.py\nacceptance:\n  - python -m unittest tests.test_example\nstop: acceptance fails\ncommit: kovan: example change (#6)\n```\n",
+    "has_open_pr": false
+  },
+  {
+    "repo": "example/app",
+    "number": 104,
+    "title": "Triage item",
+    "status": "Triage",
+    "position": 4,
+    "labels": [
+      "P1"
+    ],
+    "body": "```kovan-scope\nrunner: opencode\nmodel: opencode-go/deepseek-v4.1-flash\nallowed_files:\n  - tools/example.py\nacceptance:\n  - python -m unittest tests.test_example\nstop: acceptance fails\ncommit: kovan: example change (#6)\n```\n",
+    "has_open_pr": false
+  },
+  {
+    "repo": "example/app",
+    "number": 101,
+    "title": "Ready todo, second by position",
+    "status": "Todo",
+    "position": 5,
+    "labels": [
+      "P1"
+    ],
+    "body": "```kovan-scope\nrunner: opencode\nmodel: opencode-go/deepseek-v4.1-flash\nallowed_files:\n  - tools/example.py\nacceptance:\n  - python -m unittest tests.test_example\nstop: acceptance fails\ncommit: kovan: example change (#6)\n```\n",
+    "has_open_pr": false
+  },
+  {
+    "repo": "example/app",
+    "number": 122,
+    "title": "Ready todo at P3",
+    "status": "Todo",
+    "position": 6,
+    "labels": [
+      "P3"
+    ],
+    "body": "```kovan-scope\nrunner: opencode\nmodel: opencode-go/deepseek-v4.1-flash\nallowed_files:\n  - tools/example.py\nacceptance:\n  - python -m unittest tests.test_example\nstop: acceptance fails\ncommit: kovan: example change (#6)\n```\n",
+    "has_open_pr": false
+  },
+  {
+    "repo": "example/app",
+    "number": 106,
+    "title": "Todo with an open PR",
+    "status": "Todo",
+    "position": 7,
+    "labels": [
+      "P1"
+    ],
+    "body": "```kovan-scope\nrunner: opencode\nmodel: opencode-go/deepseek-v4.1-flash\nallowed_files:\n  - tools/example.py\nacceptance:\n  - python -m unittest tests.test_example\nstop: acceptance fails\ncommit: kovan: example change (#6)\n```\n",
+    "has_open_pr": true
+  },
+  {
+    "repo": "example/app",
+    "number": 107,
+    "title": "Owner decision item",
+    "status": "Todo",
+    "position": 8,
+    "labels": [
+      "P1",
+      "owner-decision"
+    ],
+    "body": "```kovan-scope\nrunner: opencode\nmodel: opencode-go/deepseek-v4.1-flash\nallowed_files:\n  - tools/example.py\nacceptance:\n  - python -m unittest tests.test_example\nstop: acceptance fails\ncommit: kovan: example change (#6)\n```\n",
+    "has_open_pr": false
+  },
+  {
+    "repo": "example/app",
+    "number": 108,
+    "title": "Critical risk item",
+    "status": "Todo",
+    "position": 9,
+    "labels": [
+      "P1",
+      "risk:critical"
+    ],
+    "body": "```kovan-scope\nrunner: opencode\nmodel: opencode-go/deepseek-v4.1-flash\nallowed_files:\n  - tools/example.py\nacceptance:\n  - python -m unittest tests.test_example\nstop: acceptance fails\ncommit: kovan: example change (#6)\n```\n",
+    "has_open_pr": false
+  },
+  {
+    "repo": "example/app",
+    "number": 203,
+    "title": "Ready backlog at P2",
+    "status": "Backlog",
+    "position": 10,
+    "labels": [
+      "P2"
+    ],
+    "body": "```kovan-scope\nrunner: opencode\nmodel: opencode-go/deepseek-v4.1-flash\nallowed_files:\n  - tools/example.py\nacceptance:\n  - python -m unittest tests.test_example\nstop: acceptance fails\ncommit: kovan: example change (#6)\n```\n",
+    "has_open_pr": false
+  },
+  {
+    "repo": "example/app",
+    "number": 109,
+    "title": "Requires billing item",
+    "status": "Todo",
+    "position": 10,
+    "labels": [
+      "P1",
+      "requires:billing"
+    ],
+    "body": "```kovan-scope\nrunner: opencode\nmodel: opencode-go/deepseek-v4.1-flash\nallowed_files:\n  - tools/example.py\nacceptance:\n  - python -m unittest tests.test_example\nstop: acceptance fails\ncommit: kovan: example change (#6)\n```\n",
+    "has_open_pr": false
+  },
+  {
+    "repo": "example/app",
+    "number": 110,
+    "title": "Secrets area item",
+    "status": "Todo",
+    "position": 11,
+    "labels": [
+      "P1",
+      "area:secrets"
+    ],
+    "body": "```kovan-scope\nrunner: opencode\nmodel: opencode-go/deepseek-v4.1-flash\nallowed_files:\n  - tools/example.py\nacceptance:\n  - python -m unittest tests.test_example\nstop: acceptance fails\ncommit: kovan: example change (#6)\n```\n",
+    "has_open_pr": false
+  },
+  {
+    "repo": "example/app",
+    "number": 111,
+    "title": "No priority label",
+    "status": "Todo",
+    "position": 12,
+    "labels": [
+      "area:tools"
+    ],
+    "body": "```kovan-scope\nrunner: opencode\nmodel: opencode-go/deepseek-v4.1-flash\nallowed_files:\n  - tools/example.py\nacceptance:\n  - python -m unittest tests.test_example\nstop: acceptance fails\ncommit: kovan: example change (#6)\n```\n",
+    "has_open_pr": false
+  },
+  {
+    "repo": "example/app",
+    "number": 112,
+    "title": "No scope block",
+    "status": "Todo",
+    "position": 13,
+    "labels": [
+      "P1"
+    ],
+    "body": "This issue has no scope block yet.\n",
+    "has_open_pr": false
+  },
+  {
+    "repo": "example/app",
+    "number": 113,
+    "title": "Duplicated scope block",
+    "status": "Todo",
+    "position": 14,
+    "labels": [
+      "P1"
+    ],
+    "body": "```kovan-scope\nrunner: opencode\nmodel: opencode-go/deepseek-v4.1-flash\nallowed_files:\n  - tools/example.py\nacceptance:\n  - python -m unittest tests.test_example\nstop: acceptance fails\ncommit: kovan: example change (#6)\n```\n```kovan-scope\nrunner: opencode\nmodel: opencode-go/deepseek-v4.1-flash\nallowed_files:\n  - tools/example.py\nacceptance:\n  - python -m unittest tests.test_example\nstop: acceptance fails\ncommit: kovan: example change (#6)\n```\n",
+    "has_open_pr": false
+  },
+  {
+    "repo": "example/app",
+    "number": 114,
+    "title": "Scope without allowed_files",
+    "status": "Todo",
+    "position": 15,
+    "labels": [
+      "P1"
+    ],
+    "body": "```kovan-scope\nrunner: opencode\nmodel: opencode-go/deepseek-v4.1-flash\nacceptance:\n  - python -m unittest tests.test_example\nstop: acceptance fails\ncommit: kovan: example change (#6)\n```\n",
+    "has_open_pr": false
+  },
+  {
+    "repo": "example/app",
+    "number": 115,
+    "title": "Ready codex item",
+    "status": "Todo",
+    "position": 16,
+    "labels": [
+      "P1"
+    ],
+    "body": "```kovan-scope\nrunner: codex\nmodel: gpt-6-luna\nallowed_files:\n  - tools/example.py\nacceptance:\n  - python -m unittest tests.test_example\nstop: acceptance fails\ncommit: kovan: example change (#6)\n```\n",
+    "has_open_pr": false
+  },
+  {
+    "repo": "example/app",
+    "number": 116,
+    "title": "Ready agy item",
+    "status": "Todo",
+    "position": 17,
+    "labels": [
+      "P1"
+    ],
+    "body": "```kovan-scope\nrunner: agy\nmodel: gemini-4-neon-medium\nallowed_files:\n  - tools/example.py\nacceptance:\n  - python -m unittest tests.test_example\nstop: acceptance fails\ncommit: kovan: example change (#6)\n```\n",
+    "has_open_pr": false
+  },
+  {
+    "repo": "example/app",
+    "number": 117,
+    "title": "Ready tier-only item",
+    "status": "Todo",
+    "position": 18,
+    "labels": [
+      "P1"
+    ],
+    "body": "```kovan-scope\ntier: entry\nallowed_files:\n  - tools/example.py\nacceptance:\n  - python -m unittest tests.test_example\nstop: acceptance fails\ncommit: kovan: example change (#6)\n```\n",
+    "has_open_pr": false
+  },
+  {
+    "repo": "example/app",
+    "number": 118,
+    "title": "Done item",
+    "status": "Done",
+    "position": 19,
+    "labels": [
+      "P1"
+    ],
+    "body": "```kovan-scope\nrunner: opencode\nmodel: opencode-go/deepseek-v4.1-flash\nallowed_files:\n  - tools/example.py\nacceptance:\n  - python -m unittest tests.test_example\nstop: acceptance fails\ncommit: kovan: example change (#6)\n```\n",
+    "has_open_pr": false
+  },
+  {
+    "repo": "example/app",
+    "number": 202,
+    "title": "Ready backlog at P1",
+    "status": "Backlog",
+    "position": 20,
+    "labels": [
+      "P1"
+    ],
+    "body": "```kovan-scope\nrunner: opencode\nmodel: opencode-go/deepseek-v4.1-flash\nallowed_files:\n  - tools/example.py\nacceptance:\n  - python -m unittest tests.test_example\nstop: acceptance fails\ncommit: kovan: example change (#6)\n```\n",
+    "has_open_pr": false
+  },
+  {
+    "repo": "example/app",
+    "number": 119,
+    "title": "In progress item",
+    "status": "In progress",
+    "position": 20,
+    "labels": [
+      "P1"
+    ],
+    "body": "```kovan-scope\nrunner: opencode\nmodel: opencode-go/deepseek-v4.1-flash\nallowed_files:\n  - tools/example.py\nacceptance:\n  - python -m unittest tests.test_example\nstop: acceptance fails\ncommit: kovan: example change (#6)\n```\n",
+    "has_open_pr": false
+  },
+  {
+    "repo": "example/app",
+    "number": 120,
+    "title": "In review item",
+    "status": "In review",
+    "position": 21,
+    "labels": [
+      "P1"
+    ],
+    "body": "```kovan-scope\nrunner: opencode\nmodel: opencode-go/deepseek-v4.1-flash\nallowed_files:\n  - tools/example.py\nacceptance:\n  - python -m unittest tests.test_example\nstop: acceptance fails\ncommit: kovan: example change (#6)\n```\n",
+    "has_open_pr": false
+  },
+  {
+    "repo": "example/app",
+    "number": 123,
+    "title": "Unknown runner",
+    "status": "Todo",
+    "position": 22,
+    "labels": [
+      "P1"
+    ],
+    "body": "```kovan-scope\nrunner: nope\nmodel: nope-model\nallowed_files:\n  - tools/example.py\nacceptance:\n  - python -m unittest tests.test_example\nstop: acceptance fails\ncommit: kovan: example change (#6)\n```\n",
+    "has_open_pr": false
+  },
+  {
+    "repo": "example/app",
+    "number": 124,
+    "title": "Scope without stop",
+    "status": "Todo",
+    "position": 23,
+    "labels": [
+      "P1"
+    ],
+    "body": "```kovan-scope\nrunner: opencode\nmodel: opencode-go/deepseek-v4.1-flash\nallowed_files:\n  - tools/example.py\nacceptance:\n  - python -m unittest tests.test_example\ncommit: kovan: example change (#6)\n```\n",
+    "has_open_pr": false
+  },
+  {
+    "repo": "example/app",
+    "number": 125,
+    "title": "Scope without model",
+    "status": "Todo",
+    "position": 24,
+    "labels": [
+      "P1"
+    ],
+    "body": "```kovan-scope\nrunner: opencode\nallowed_files:\n  - tools/example.py\nacceptance:\n  - python -m unittest tests.test_example\nstop: acceptance fails\ncommit: kovan: example change (#6)\n```\n",
+    "has_open_pr": false
+  },
+  {
+    "repo": "example/app",
+    "number": 201,
+    "title": "Ready backlog at P0",
+    "status": "Backlog",
+    "position": 30,
+    "labels": [
+      "P0"
+    ],
+    "body": "```kovan-scope\nrunner: opencode\nmodel: opencode-go/deepseek-v4.1-flash\nallowed_files:\n  - tools/example.py\nacceptance:\n  - python -m unittest tests.test_example\nstop: acceptance fails\ncommit: kovan: example change (#6)\n```\n",
+    "has_open_pr": false
+  },
+  {
+    "repo": "example/app",
+    "number": 121,
+    "title": "Ready backlog at P3",
+    "status": "Backlog",
+    "position": 40,
+    "labels": [
+      "P3"
+    ],
+    "body": "```kovan-scope\nrunner: opencode\nmodel: opencode-go/deepseek-v4.1-flash\nallowed_files:\n  - tools/example.py\nacceptance:\n  - python -m unittest tests.test_example\nstop: acceptance fails\ncommit: kovan: example change (#6)\n```\n",
+    "has_open_pr": false
+  }
+]

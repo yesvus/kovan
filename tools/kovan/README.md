@@ -320,6 +320,33 @@ Environment variables:
 
 The exporter is not deployed yet; deploying it is a separate, Owner-approved step tracked in #2080.
 
+## Controller (inert)
+
+`tools/kovan/controller.py` plans one dispatch tick from local inputs only: a
+recorded board snapshot (`--board`, JSON list), the live job count
+(`--running`), the concurrency and per-tick caps (`--cap`, `--tick-cap`) and
+current provider quota (`--quota`, inline JSON). It makes no network, GitHub
+or kubectl call and never invokes `dispatch-job.sh`.
+
+An item is ready when its body has exactly one fenced `kovan-scope` block with
+`runner` and `model` (or a `tier`) plus `allowed_files`, `acceptance`, `stop`
+and `commit`. It is not ready in Triage, Waiting Human, In progress or In
+review, with an open PR, without a `P0`-`P3` label, or with any of
+`owner-decision`, `area:secrets`, `risk:critical` or `requires:*`. Scopes are
+written once at triage; the planner only copies them.
+
+Todo items are selected in board order, then Backlog items by priority and
+board order. A runner whose provider `routing.quota_block` blocks is skipped
+and reported. The output is JSON with `slots_free`, `dispatch`, `skipped` and
+`idle`; each idle slot carries `no-ready`, `quota:<provider>` or `cap`.
+`--dry-run` is required: without it the planner refuses, because activation is
+an Owner step.
+
+```sh
+python3 -m tools.kovan.controller --board tests/fixtures/controller_board.json \
+  --running 0 --quota '{}' --dry-run
+```
+
 ## Executor GitHub broker
 
 `dispatch-job.sh`, `run-job.sh` and `run-fix.sh` use `kgh` when `KOVAN_GITHUB_BROKER` is
