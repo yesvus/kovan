@@ -161,7 +161,7 @@ flowchart LR
     core --> board & git & execa & sand
     board --- b1["GitHub Projects (v1)<br/>Linear, others (later)"]
     git --- g1["GitHub (v1)<br/>Gitea, Forgejo, others (later)"]
-    execa --- e1["OpenCode, Claude Code, Codex,<br/>Gemini CLI, via ACP"]
+    execa --- e1["OpenCode, Claude Code, Codex,<br/>Antigravity (agy), via ACP"]
     sand --- s1["docker, kubernetes"]
 ```
 
@@ -169,7 +169,7 @@ flowchart LR
 | --- | --- | --- |
 | Board | GitHub Projects | Linear and other trackers |
 | Git platform | GitHub (issues, PRs, CI, Apps) | Gitea, Forgejo and other hosts |
-| Executor | Coding agents such as OpenCode, Claude Code, Codex and Gemini CLI, through the Agent Client Protocol | More agents as they adopt ACP |
+| Executor | Coding agents such as OpenCode, Claude Code, Codex and Antigravity (agy), through the Agent Client Protocol | More agents as they adopt ACP |
 | Sandbox driver | docker, kubernetes | GitHub Actions-style runners |
 | Reviewer | An independent review bot on each PR | Any reviewer that posts a PR review |
 
