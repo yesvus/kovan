@@ -89,6 +89,19 @@ sequenceDiagram
 
 The steward brings cards to the owner when a decision or an owner step is due, and the owner clears them in batches. A configurable limit on the Waiting Human column holds back new work that would land there.
 
+## Why a steward
+
+With agents, implementation is fast. A decision that would take a week to build by hand lands in an hour, so it is cheap to build the wrong thing and costly to undo it: reversals churn PRs, reviews and the board. The pace that matters is not how fast code lands but how predictably work moves toward what the owner actually wants.
+
+The steward is where the thinking happens before work is dispatched:
+
+- **Discuss before dispatch:** options, trade-offs and prior art are talked through first, so scopes reach the orchestrator settled.
+- **Learn:** the owner learns the domain and the system with the steward (research, surveys, explanations), so decisions are informed rather than reactive.
+- **Decide once, record it:** a decision lands as an issue or decision record with its reason, so it is not re-argued or quietly reversed later.
+- **Batch the owner's attention:** Waiting Human cards are cleared in sittings, not as a stream of interruptions.
+
+Why not talk to the orchestrator directly? The orchestrator runs a continuous loop: it watches CI, reviews diffs and refills free slots. An open-ended conversation pulls it out of that loop. While it discusses, dispatches and merges stall, and its context fills with discussion instead of state. Talking to a process that keeps working is distracting for the person too, because its replies arrive between its own tasks. Splitting the roles keeps the orchestrator's throughput steady and gives the owner a calm place to think.
+
 ## Components
 
 Kovan has two planes:
