@@ -43,7 +43,17 @@ class ControllerTests(unittest.TestCase):
             "number": 101,
             "runner": "opencode",
             "model": "opencode-go/deepseek-v4.1-flash",
-            "scope": plan["dispatch"][0]["scope"],
+            "scope": (
+                "runner: opencode\n"
+                "model: opencode-go/deepseek-v4.1-flash\n"
+                "allowed_files:\n"
+                "  - tools/example.py\n"
+                "acceptance:\n"
+                "  - python -m unittest tests.test_example\n"
+                "stop: acceptance fails\n"
+                "commit: kovan: example change (#6)\n"
+                "Refs example/app#101"
+            ),
         }])
         scope = plan["dispatch"][0]["scope"]
         self.assertTrue(scope.startswith("runner: opencode\n"))
@@ -69,6 +79,15 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(plan["dispatch"][0]["runner"], "opencode")
         self.assertEqual(plan["dispatch"][0]["model"], "opencode-go/deepseek-v4.1-flash")
         self.assertTrue(plan["dispatch"][0]["scope"].startswith("tier: entry\n"))
+
+    def test_runner_without_model_is_skipped_even_with_tier(self):
+        plan = self.plan([126])
+        self.assertEqual(plan["dispatch"], [])
+        self.assertEqual(plan["skipped"], [{
+            "repo": "example/app",
+            "number": 126,
+            "reason": "incomplete runner/model in kovan-scope",
+        }])
 
     def test_status_and_flags_are_skipped(self):
         plan = self.plan([104, 105, 106, 107, 108, 109, 110, 111])

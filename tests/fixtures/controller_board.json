@@ -305,6 +305,18 @@
   },
   {
     "repo": "example/app",
+    "number": 126,
+    "title": "Runner without model but with tier",
+    "status": "Todo",
+    "position": 25,
+    "labels": [
+      "P1"
+    ],
+    "body": "```kovan-scope\nrunner: opencode\ntier: entry\nallowed_files:\n  - tools/example.py\nacceptance:\n  - python -m unittest tests.test_example\nstop: acceptance fails\ncommit: kovan: example change (#6)\n```\n",
+    "has_open_pr": false
+  },
+  {
+    "repo": "example/app",
     "number": 201,
     "title": "Ready backlog at P0",
     "status": "Backlog",

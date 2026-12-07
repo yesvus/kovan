@@ -104,10 +104,15 @@ def evaluate(item):
     runner, model = first(fields, "runner"), first(fields, "model")
     if not (runner and model):
         tier = first(fields, "tier")
+        if runner or model:
+            # A tier must not replace the field the scope already wrote.
+            if tier:
+                return None, "incomplete runner/model in kovan-scope"
+            missing = "runner" if not runner else "model"
+            return None, f"scope:missing-key:{missing}"
         choice = model_for_tier(tier) if tier else None
         if choice is None:
-            missing = "runner" if not runner else "model"
-            return None, f"scope:missing-key:{missing}" if not tier else f"tier-unresolved:{tier}"
+            return None, "scope:missing-key:runner" if not tier else f"tier-unresolved:{tier}"
         runner, model = choice["runner"], choice["model"]
     for key in REQUIRED_KEYS:
         if not first(fields, key):
