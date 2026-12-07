@@ -240,8 +240,9 @@ Each job runs in its own container, and the convenience of git worktrees stays.
   - Worktrees share git objects through a local mirror and start in seconds.
   - The worktree outlives the container, so fix rounds reuse the same tree.
   - It is pruned when the PR merges or closes.
-- **Dependencies:** `node_modules` and similar trees live in a shared cache or ephemeral storage.
+- **Dependencies:** `node_modules` and similar trees are per-job, or come from a cache that is read-only to the sandbox. A trusted step outside the sandbox fills that cache, keyed on the lockfile hash, so one job cannot poison another's dependencies.
 - **Credentials:** the sandbox holds only its executor's provider login, read-only. Git platform credentials stay with the publisher.
+- **Publishing:** the sandbox never shares the publisher's `.git` common directory. The publisher fetches the job's commits into its own repository, ignores hooks and config the job wrote, and checks the changed paths before it pushes.
 - **Network:** egress goes to model APIs, the git host and package registries.
 - **Security context:** non-root, minimal capabilities, no service-account token.
 
@@ -312,7 +313,7 @@ flowchart TB
 - **Executors:** write code and run tests inside their sandbox; the orchestrator decides.
 - **Worker App token:** minted per job and scoped to one repository; branch protection keeps the default branch for merges.
 - **Kovan App:** writes claims, status and board changes, and performs merges.
-- **Event intake:** the internet-facing part; it receives events and hands them to the control plane.
+- **Event intake:** the internet-facing part; it receives events and hands them to the control plane. It verifies each webhook signature (for GitHub, `X-Hub-Signature-256`) and rejects unsigned or replayed deliveries.
 - **Risk tiers:** each repository sets its tiers and merge policy, for example merge windows. The orchestrator merges within them; the highest tier waits for the owner's approval of the exact head.
 - **Events:** they update running jobs and wake the orchestrator; new work starts through dispatch.
 
