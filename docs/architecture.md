@@ -51,7 +51,7 @@ flowchart LR
 
 - **Declarative work:** an issue states the outcome and how to check it (acceptance commands), not the steps. Agents work best toward a stated end state, and the result can be verified against it.
 - **Every change is a pull request:** code, docs, configuration and infrastructure all land as PRs, never as direct writes. The PR is the unit of work, review and rollback.
-- **Every PR passes the same gates:** CI, an independent review of the current head, and the merge policy of its risk tier.
+- **Review scales with risk:** every change gets CI and an independent review of the current head. Its risk tier decides how deep the acceptance review goes and who merges it.
 - **Reconcile, don't script:** the board follows the actual state of PRs and CI, the way a controller reconciles desired and observed state.
 
 ## Roles: steward and orchestrator
