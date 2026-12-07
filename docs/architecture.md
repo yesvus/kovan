@@ -47,6 +47,13 @@ flowchart LR
     quota -- "utilization" --> kovan
 ```
 
+## Principles
+
+- **Declarative work:** an issue states the outcome and how to check it (acceptance commands), not the steps. Agents work best toward a stated end state, and the result can be verified against it.
+- **Every change is a pull request:** code, docs, configuration and infrastructure all land as PRs, never as direct writes. The PR is the unit of work, review and rollback.
+- **Every PR passes the same gates:** CI, an independent review of the current head, and the merge policy of its risk tier.
+- **Reconcile, don't script:** the board follows the actual state of PRs and CI, the way a controller reconciles desired and observed state.
+
 ## Roles: steward and orchestrator
 
 The owner works with the steward, an interactive assistant. The orchestrator runs headless and reaches the owner through the board.
@@ -170,12 +177,14 @@ flowchart LR
         git["Git platform"]
         execa["Executor"]
         sand["Sandbox driver"]
+        revw["Reviewer"]
     end
-    core --> board & git & execa & sand
+    core --> board & git & execa & sand & revw
     board --- b1["GitHub Projects (v1)<br/>Linear, others (later)"]
     git --- g1["GitHub (v1)<br/>Gitea, Forgejo, others (later)"]
     execa --- e1["OpenCode, Claude Code, Codex,<br/>Antigravity (agy), via ACP"]
     sand --- s1["docker, kubernetes"]
+    revw --- r1["One review bot (v1)<br/>CodeRabbit, PR-Agent, Copilot (later)"]
 ```
 
 | Adapter | Version 1 | Later |
@@ -184,7 +193,7 @@ flowchart LR
 | Git platform | GitHub (issues, PRs, CI, Apps) | Gitea, Forgejo and other hosts |
 | Executor | Coding agents such as OpenCode, Claude Code, Codex and Antigravity (agy), through the Agent Client Protocol | More agents as they adopt ACP |
 | Sandbox driver | docker, kubernetes | GitHub Actions-style runners |
-| Reviewer | An independent review bot on each PR | Any reviewer that posts a PR review |
+| Reviewer | One independent review bot on each PR | CodeRabbit, PR-Agent, GitHub Copilot code review and other PR reviewers |
 
 ## Job lifecycle
 
@@ -317,6 +326,8 @@ flowchart TB
 - **Provider logins:** how do they reach sandboxes on both targets without being copied into images?
 - **ACP:** today the runners are plain CLIs. When and how do they move behind the Agent Client Protocol?
 - **Agent-to-agent messaging:** the steward and the orchestrator message each other through Claude Code's session messaging today. Should that move to an open protocol such as A2A, so either side can run on another agent platform?
+- **Packaging:** one repository, or a core plus separately released adapter modules?
+- **Naming the model:** spec-driven development, PR-gated delivery, GitOps for code changes? Which term describes "declarative issues in, gated PRs out" best?
 - **Claude subagent executors:** they run inside the orchestrator session, outside any sandbox. Does that exception stay?
 - **GitHub Actions-style path:** how are runner contention with CI, secret handling and GitHub lock-in solved?
 
