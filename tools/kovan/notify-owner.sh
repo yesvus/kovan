@@ -36,6 +36,11 @@ if (( $# == 4 )) && [[ $url != https://github.com/yesvus/* || $url =~ [[:space:]
     exit 2
 fi
 
+if ! $dry_run && [[ -z ${ALERTMANAGER_URL:-} ]]; then
+    echo "ALERTMANAGER_URL is required to send a notification" >&2
+    exit 2
+fi
+
 # Alertmanager's HTML Telegram template escapes annotation values, so send them raw.
 now=$(date -u +%s)
 payload=$(jq -cn \
@@ -57,7 +62,6 @@ payload=$(jq -cn \
 if $dry_run; then
     printf '%s\n' "$payload"
 else
-    alertmanager_url=${ALERTMANAGER_URL:-http://10.43.29.65:9093}
     curl -sS --fail --max-time 10 --header 'Content-Type: application/json' \
-        --data-binary "$payload" "${alertmanager_url%/}/api/v2/alerts"
+        --data-binary "$payload" "${ALERTMANAGER_URL%/}/api/v2/alerts"
 fi

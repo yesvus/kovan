@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import unittest
 from datetime import datetime, timedelta
@@ -40,6 +41,21 @@ class NotifyOwnerTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         alert, = json.loads(result.stdout)
         self.assertEqual(alert["annotations"], {"summary": "& " + "ş" * 298, "url": ""})
+
+    def test_delivery_requires_alertmanager_url(self):
+        for url in (None, ""):
+            with self.subTest(url=url):
+                env = {**os.environ, "PATH": ""}
+                env.pop("ALERTMANAGER_URL", None)
+                if url is not None:
+                    env["ALERTMANAGER_URL"] = url
+                result = subprocess.run(
+                    ["/bin/bash", str(SCRIPT), "event", "production-impact", "Summary"],
+                    capture_output=True, text=True, env=env,
+                )
+                self.assertEqual(result.returncode, 2, result.stderr)
+                self.assertIn("ALERTMANAGER_URL is required", result.stderr)
+                self.assertEqual(result.stdout, "")
 
     def test_dry_run_rejects_invalid_arguments(self):
         for args, error in (
