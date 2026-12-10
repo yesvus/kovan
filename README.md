@@ -11,7 +11,11 @@ Kovan is an agent orchestrator for GitHub. You talk to one Kovan, and it runs th
 
 ## Status
 
-Early. Kovan is being moved here from a private operations repository, where it has been running real work. The code lands in stages; until it does, this repository holds only this README and the license.
+Alpha — my personal development setup, shared as-is, no support.
+
+The repository includes dispatch planning, GitHub integration, and job runner
+tools under `tools/kovan/`. It also contains documentation, RFCs, decision
+records, and tests.
 
 ## License
 
