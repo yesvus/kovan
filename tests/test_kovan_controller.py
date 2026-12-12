@@ -12,6 +12,14 @@ from tools.kovan import controller
 FIXTURE = Path(__file__).parent / "fixtures/controller_board.json"
 
 
+def available_quota():
+    return {
+        "codex": {"five_hour": 10, "seven_day": 10},
+        "antigravity": {"gemini-5h": 10, "gemini-weekly": 10},
+        "opencode": {"five_hour": 10, "weekly": 10, "monthly": 10},
+    }
+
+
 class ControllerTests(unittest.TestCase):
     def setUp(self):
         self.items = json.loads(FIXTURE.read_text(encoding="utf-8"))
@@ -36,7 +44,7 @@ class ControllerTests(unittest.TestCase):
         return json.loads(stdout)
 
     def test_ready_todo_is_dispatched_with_scope(self):
-        plan = self.plan([101])
+        plan = self.plan([101], quota=available_quota())
         self.assertEqual(plan["slots_free"], 8)
         self.assertEqual(plan["dispatch"], [{
             "repo": "example/app",
@@ -63,19 +71,19 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual({row["reason"] for row in plan["idle"]}, {"no-ready"})
 
     def test_todo_board_order_is_kept(self):
-        plan = self.plan([101, 102], cap=1)
+        plan = self.plan([101, 102], cap=1, quota=available_quota())
         self.assertEqual([row["number"] for row in plan["dispatch"]], [102])
 
     def test_todo_before_backlog(self):
-        plan = self.plan([101, 201])
+        plan = self.plan([101, 201], quota=available_quota())
         self.assertEqual([row["number"] for row in plan["dispatch"]], [101, 201])
 
     def test_backlog_is_ordered_by_priority_then_position(self):
-        plan = self.plan([203, 202, 201, 121])
+        plan = self.plan([203, 202, 201, 121], quota=available_quota())
         self.assertEqual([row["number"] for row in plan["dispatch"]], [201, 202, 203, 121])
 
     def test_tier_only_scope_is_resolved(self):
-        plan = self.plan([117])
+        plan = self.plan([117], quota=available_quota())
         self.assertEqual(plan["dispatch"][0]["runner"], "opencode")
         self.assertEqual(plan["dispatch"][0]["model"], "opencode-go/deepseek-v4.1-flash")
         self.assertTrue(plan["dispatch"][0]["scope"].startswith("tier: entry\n"))
@@ -128,8 +136,13 @@ class ControllerTests(unittest.TestCase):
                 self.assertEqual(plan["skipped"][0]["reason"], reason)
                 self.assertEqual({row["reason"] for row in plan["idle"]}, {reason})
 
+    def test_empty_quota_prevents_dispatch(self):
+        plan = self.plan([101], quota={})
+        self.assertEqual(plan["dispatch"], [])
+        self.assertEqual(plan["skipped"][0]["reason"], "quota:opencode")
+
     def test_tick_cap_leaves_cap_idle_slots(self):
-        plan = self.plan([101, 102, 122], cap=4, tick_cap=2)
+        plan = self.plan([101, 102, 122], cap=4, tick_cap=2, quota=available_quota())
         self.assertEqual(plan["slots_free"], 2)
         self.assertEqual([row["number"] for row in plan["dispatch"]], [102, 101])
         self.assertEqual(plan["idle"], [{"slot": 3, "reason": "cap"}, {"slot": 4, "reason": "cap"}])

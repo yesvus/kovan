@@ -85,8 +85,9 @@ exact specs.
 
 | Task | Executor | Fallback | Escalate to |
 | --- | --- | --- | --- |
-| Exact spec, one or two files: docs, one test, one-line fix | opencode `deepseek-v4.1-flash` | `mimo-v2.6-flash` (trial, one-file specs only) | `gpt-6-luna`, then `gpt-6.2-sol` |
-| Small review fix on a PR branch | opencode `deepseek-v4.1-flash` | Haiku subagent | Sonnet subagent |
+| Exact spec, one or two files: docs, one test, one-line fix | agy hydrogen (`gemini-4-hydrogen-high`) | opencode `deepseek-v4.1-flash` | `gpt-6-luna`, then `gpt-6.2-sol` |
+| Small review fix on a PR branch | agy hydrogen (`gemini-4-hydrogen-high`) | opencode `deepseek-v4.1-flash` | Sonnet subagent |
+| UI/UX design or redesign of a page: visual layout, tables, interaction, within existing APIs and data flow | agy hydrogen (`gemini-4-hydrogen-high`) | agy neon (`gemini-4-neon-medium`) | agy neon (`gemini-4-neon-high`, passed explicitly) |
 | Bulk mechanical work: labels, issue bodies, collecting CI and review threads | Haiku subagent | opencode `deepseek-v4.1-flash` | — |
 | Mechanical multi-file change: rename, search and replace, with a grep-checkable acceptance test | `gpt-6-luna` or Haiku subagent | opencode `deepseek-v4.1-flash` | `gpt-6.2-sol` |
 | Web research and source collection | Sonnet subagent | — | — |
@@ -95,9 +96,12 @@ exact specs.
 | Design, diagnosis, security-sensitive judgment, merge decisions | orchestrator | — | — |
 | PR review | Titiz on the PR | — | — |
 
-- `deepseek-v4.1-flash` is the default executor: cheapest per unit of work.
-  Use it as an executor with an exact scope, never as an orchestrator or for
-  open-ended reasoning.
+- agy hydrogen (`gemini-4-hydrogen-high`) is the default Entry executor since
+  2026-12-07: the Owner observed better first-pass results than
+  `deepseek-v4.1-flash`, which cuts fix rounds, and the agy quota has headroom.
+  `deepseek-v4.1-flash` is the fallback when agy is quota-blocked; it shares the
+  OpenCode Go quota with Titiz. Use either as an executor with an exact scope,
+  never as an orchestrator or for open-ended reasoning.
 - Route by how exact the spec is and how many files it touches, not by whether
   it is code. A cheap model on a vague task costs orchestrator context in
   rework.
@@ -114,6 +118,15 @@ exact specs.
   orchestrator may do itself.
 - Never select a Claude model through agy; Claude work runs as Claude Code
   subagents.
+- Route page design and redesign work to agy: the Owner has observed that
+  Gemini models produce stronger UI/UX results. Page design here means
+  visual layout and interaction inside a page's existing APIs and data flow;
+  a scope that also changes APIs, data flow or several components' behaviour
+  follows the "Needs judgment" row, and system design stays with the
+  orchestrator. `gemini-4-hydrogen-high` is the executor because page design
+  needs little reasoning. Use the fallback `gemini-4-neon-medium` only when
+  hydrogen is unavailable or quota-blocked; after one failed hydrogen attempt,
+  escalate to `gemini-4-neon-high`.
 - `mimo-v2.6-flash` is on trial: give it exact one-file specs and record each
   result in [Observed](observed.md).
 - Escalate after one failed attempt, not before.

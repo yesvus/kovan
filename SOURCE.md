@@ -6,7 +6,7 @@ The paths below were copied from `yesvus/ops` at commit
 `yesvus/ops` stays the source of truth until cutover. When `tools/kovan/`
 changes in ops before cutover, re-sync the copied paths and update this file.
 
-## Copied paths (99)
+## Copied paths (102)
 
 - `decisions/2026-11-27-agent-economics-and-dispatch.md`
 - `decisions/2026-11-27-check-in-operating-model.md`
@@ -14,10 +14,13 @@ changes in ops before cutover, re-sync the copied paths and update this file.
 - `decisions/2026-11-27-vendor-neutral-orchestration.md`
 - `decisions/2026-11-28-day-and-night-shifts.md`
 - `decisions/2026-11-30-security-findings-and-risk-tiers.md`
+- `docs/agents/roster.md`
 - `docs/kovan-stats/README.md`
 - `docs/kovan/bottleneck-metrics.md`
 - `docs/rfcs/0019-kovan-agent-orchestration.md`
+- `plans/kovan-mcp/tezgah-deployment-patch.yaml`
 - `scripts/ci/pr_risk_floor.py`
+- `tests/fixtures/board_reconcile/snapshot.json`
 - `tests/fixtures/kovan_stats/events.log`
 - `tests/fixtures/kovan_stats/github-data.json`
 - `tests/fixtures/kovan_stats/merged-prs.txt`
@@ -114,4 +117,7 @@ changes in ops before cutover, re-sync the copied paths and update this file.
   `tests/test_kovan_notify_owner.py` covers the missing URL.
 - The metrics docs use placeholders for the node exporter textfile directory
   and the in-cluster metrics endpoint.
-- `docs/agents/roster.md` retains the local copy used by the routing tests.
+- The deployment patch is a test fixture with placeholder image, paths,
+  secret names and in-cluster metrics endpoint. Live deployment configuration
+  is maintained outside this repository.
+- Only the Routing section of `docs/agents/roster.md` was synced.
