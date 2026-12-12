@@ -22,7 +22,7 @@ with open(os.environ["CALLS"], "a", encoding="utf-8") as stream:
     print(json.dumps([tool, *args]), file=stream)
 
 for var in (
-    "GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
+    "GH_TOKEN", "KOVAN_PROJECT_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
     "SSH_AUTH_SOCK", "GIT_CONFIG_PARAMETERS", "GIT_ASKPASS", "SSH_ASKPASS", "DOCKER_AUTH_CONFIG",
 ):
     assert var not in os.environ, f"credential env leaked: {var}"
@@ -245,7 +245,7 @@ class KovanRunFixFixture(unittest.TestCase):
             "JOB_DIR": str(self.job_dir),
             "FIX_NAME": fix_name,
             **dict.fromkeys(
-                ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
+                ("GH_TOKEN", "KOVAN_PROJECT_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN",
                  "SSH_AUTH_SOCK", "GIT_ASKPASS", "SSH_ASKPASS", "DOCKER_AUTH_CONFIG"),
                 "fake-secret",
             ),
@@ -262,7 +262,7 @@ class KovanRunFixFixture(unittest.TestCase):
 
     def _run(self, *args, case="success", fix_name="fix1", installed=False, extra=None):
         if installed:
-            for name in ("repository.sh", "accounting.sh"):
+            for name in ("repository.sh", "board.sh", "accounting.sh"):
                 shutil.copy2(SCRIPT.with_name(name), self.batch)
         script = Path(shutil.copy2(SCRIPT, self.batch / "run-fix.sh")) if installed else SCRIPT
         return subprocess.run(
@@ -368,8 +368,8 @@ class KovanRunFixTest(KovanRunFixFixture):
                 self.assertTrue(any(f" job1 {name} end rc=0" in line for line in events), events)
                 self.assertTrue(any(f" job1 {name} pushed commits=1" in line for line in events), events)
         calls = self._calls()
-        paragraph = ("Finish by committing all changes in one commit with an imperative message. "
-                     "The worktree must be clean when you finish.")
+        paragraph = ("The dispatcher has already fetched the base and PR head; do not run git fetch or pull. "
+                     "Finish by committing all changes in one commit with an imperative message. The worktree must be clean when you finish.")
         self.assertEqual(calls[0][:6], ["codex", "exec", "-m", "gpt-6.2-sol", "--dangerously-bypass-approvals-and-sandbox", "-C"])
         self.assertEqual(calls[0][-1], f"Fix prompt 1\n\n{paragraph}")
         self.assertEqual(calls[1][:5], ["agy", "-p", f"Fix prompt 2\n\n{paragraph}", "--model", "gemini-4-neon-high"])
@@ -437,50 +437,6 @@ class KovanRunFixTest(KovanRunFixFixture):
         self.assertEqual(self._calls(), [])
         self.assertEqual(_git(self.origin, "for-each-ref").stdout, before)
         self.assertEqual(_git(decoy, "for-each-ref").stdout, "")
-
-    def test_snapshots_https_helpers_without_logging_them(self):
-        url = "https://push.example.invalid/ops.git"
-        key = "credential.https://push.example.invalid.helper"
-        old_helper = self.bin_dir / "fake-credential-old"
-        old_helper.write_text("#!/bin/sh\nprintf 'username=old\\npassword=old\\n'\n")
-        old_helper.chmod(0o755)
-        helper = self.bin_dir / "fake-credential-current"
-        helper.write_text("#!/bin/sh\nprintf 'username=test\\npassword=fake\\n'\n")
-        helper.chmod(0o755)
-        _git(self.main_repo, "config", "remote.origin.pushurl", url)
-        _git(self.root, "config", "--global", "--add", key, str(old_helper))
-        _git(self.root, "config", "--global", "--add", key, "")
-        _git(self.root, "config", "--global", "--add", key, str(helper))
-        real_git = shutil.which("git")
-        stub = self.bin_dir / "git"
-        stub.write_text("""#!/usr/bin/env python3
-import os
-import subprocess
-import sys
-
-args = sys.argv[1:]
-git = os.environ["REAL_GIT"]
-if "push" in args:
-    assert os.environ["GIT_CONFIG_GLOBAL"] == "/dev/null"
-    assert args[-2] == os.environ["KOVAN_PUSH_URL"]
-    result = subprocess.run(
-        [git, *args[:args.index("push")], "credential", "fill"],
-        input=f"url={args[-2]}\\n\\n", capture_output=True, text=True, check=True,
-    )
-    assert "password=fake" in result.stdout
-    assert "password=old" not in result.stdout
-else:
-    os.execv(git, [git, *args])
-""")
-        stub.chmod(0o755)
-        (self.job_dir / "fix1.md").write_text("Spec\n", encoding="utf-8")
-        res = self._run("job1", "fix1", "codex", "test-model", case="helpers",
-                        extra={"KOVAN_PUSH_URL": url, "REAL_GIT": real_git})
-        self.assertEqual(res.returncode, 0, self._events())
-        for name in (old_helper, helper):
-            for path in (*self.batch.rglob("*.log"), self.job_dir / "status"):
-                self.assertNotIn(name.name, path.read_text())
-            self.assertNotIn(name.name, res.stdout + res.stderr)
 
     def test_refuses_generic_global_credential_helper(self):
         url = "https://push.example.invalid/ops.git"
@@ -719,16 +675,6 @@ else:
         patch = self.job_dir / "fix1.patch"
         self.assertTrue(patch.is_file())
         self.assertNotIn(b"\x1b[", patch.read_bytes())
-
-    def test_fetch_failure_propagates_nonzero_status(self):
-        (self.job_dir / "fix1.md").write_text("Spec\n", encoding="utf-8")
-        _git(self.origin, "update-ref", "-d", f"refs/heads/{self.branch}")
-        res = self._run("job1", "fix1", "codex", "test-model")
-        self.assertNotEqual(res.returncode, 0)
-        self.assertEqual(self._calls(), [])
-        failures = [line for line in self._events() if " job1 fix1 FAIL sync rc=" in line]
-        self.assertTrue(failures, self._events())
-        self.assertNotEqual(int(failures[-1].rsplit("rc=", 1)[1]), 0)
 
     def test_push_rejection_propagates_nonzero_status(self):
         hook = self.origin / "hooks" / "pre-receive"

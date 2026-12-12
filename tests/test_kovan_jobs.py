@@ -10,17 +10,16 @@ import threading
 import time
 import types
 import unittest
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import patch
 
+from tools.kovan import gates
 from tools.kovan.jobs import (
     EVENT_KINDS,
-    ISTANBUL,
     MAX_WAIT_SECONDS,
     Batch,
     launch,
-    plan_valid,
     validate_id,
 )
 from tools.kovan.routing import MODELS, Refused, quota
@@ -28,45 +27,47 @@ from tools.kovan.routing import MODELS, Refused, quota
 
 def usage(codex_short=12, codex_week=15, agy_short=20, agy_week=25):
     return {"codex": {"five_hour": codex_short, "seven_day": codex_week},
-            "antigravity": {"gemini-5h": agy_short, "gemini-weekly": agy_week}}
+            "antigravity": {"gemini-5h": agy_short, "gemini-weekly": agy_week},
+            "opencode": {"five_hour": 12, "weekly": 15, "monthly": 20}}
 
 
 class BatchTests(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
-        self.path = Path(directory)
+        self.path = Path(directory) / "day-20261126"
+        self.path.mkdir()
         now = datetime(2026, 11, 27, 12, tzinfo=UTC)
         clock = self.enterContext(patch("tools.kovan.jobs.datetime", wraps=datetime))
         clock.now.return_value = now
-        self.batch = Batch(directory, "http://prom.invalid", "/configured/fix",
-                           now - timedelta(minutes=1))
+        self.batch = Batch(self.path, "http://prom.invalid", "/configured/fix")
         self.launch = self.enterContext(patch("tools.kovan.jobs.launch", return_value=123))
         self.fetch = self.enterContext(patch("tools.kovan.jobs.quota", return_value=usage()))
+        self.gates = self.enterContext(patch(
+            "tools.kovan.jobs.gates.check_dispatch_gates",
+            return_value=gates.WaitingHumanStatus(count=None, limit=15, notify=False),
+        ))
 
     def dispatch(self, **kwargs):
         return self.batch.dispatch(2059, "exact-spec", "One concrete change", "job-1", **kwargs)
 
-    def test_window_edges(self):
-        plan = datetime(2026, 11, 27, 10, tzinfo=ISTANBUL)
-        self.assertFalse(plan_valid(plan - timedelta(seconds=1), plan))
-        self.assertTrue(plan_valid(plan, plan))
-        self.assertTrue(plan_valid(datetime(2026, 11, 28, 4, 59, tzinfo=UTC), plan))
-        self.assertFalse(plan_valid(datetime(2026, 11, 28, 5, tzinfo=UTC), plan))
-        self.assertFalse(plan_valid(plan, None))
-        self.assertFalse(plan_valid(plan, plan.replace(tzinfo=None)))
+    def test_dispatch_and_fix_without_plan(self):
+        with patch("tools.kovan.jobs.os.environ", {}):
+            self.assertEqual(self.dispatch()["pid"], 123)
+            self.assertEqual(
+                self.launch.call_args.kwargs["env"]["KOVAN_BATCH_DATE"], "20261126",
+            )
+            worktree = self.path / "job-1/wt"
+            worktree.mkdir()
+            (worktree / ".git").write_text("gitdir: /fixture\n")
+            (worktree.parent / "status").write_text("timestamp job-1 #2059 DONE no-commits\n")
+            self.assertEqual(self.batch.fix("job-1", "fix-1", "Change")["pid"], 123)
+        self.assertEqual(self.launch.call_count, 2)
 
-    def test_id_validation_and_closed_window(self):
+    def test_id_validation(self):
         for bad in ("", "../no", "/absolute", "UPPER", "ok\n", "-start", "a" * 32):
             with self.subTest(bad=bad), self.assertRaises(Refused):
                 validate_id(bad)
         self.assertEqual(validate_id("a" * 31), "a" * 31)
-        self.batch.plan_date = None
-        with self.assertRaisesRegex(Refused, "no active"):
-            self.dispatch()
-        with self.assertRaisesRegex(Refused, "no active"):
-            self.batch.fix("job-1", "fix-1", "Change")
-        self.fetch.assert_not_called()
-        self.launch.assert_not_called()
 
     def test_quota_unreadable_dispatch_refusal(self):
         with patch("tools.kovan.jobs.quota", wraps=quota), patch(
@@ -94,15 +95,16 @@ class BatchTests(unittest.TestCase):
         reason = "A rerun needs diagnostics\nFollow the same scope"
         self.assertEqual(self.dispatch(model="gpt-6-luna", reason=reason)["pid"], 123)
         event = (self.path / "events.log").read_text().splitlines()
-        self.assertEqual(len(event), 1)
+        self.assertEqual(len(event), 2)
         self.assertEqual(json.loads(event[0].split(maxsplit=3)[3]), {
             "action": "dispatch", "issue": 2059, "override": True, "runner": "codex",
             "model": "gpt-6-luna", "reason": reason,
         })
+        self.assertTrue(event[1].endswith(" job-1 #2059 waiting-human count=unavailable"))
         self.assertEqual((self.path / "job-1/scope.md").read_text(), "One concrete change")
         self.assertEqual(self.launch.call_args.args[0][1:],
                          ["job-1", "2059", "codex", "gpt-6-luna", "none", "none"])
-        self.assertRegex(self.launch.call_args.kwargs["env"]["KOVAN_BATCH_DATE"], r"^[0-9]{8}$")
+        self.assertEqual(self.launch.call_args.kwargs["env"]["KOVAN_BATCH_DIR"], str(self.batch.directory))
         with self.assertRaisesRegex(Refused, "already exists"):
             self.dispatch()
         self.launch.assert_called_once()
@@ -117,6 +119,7 @@ class BatchTests(unittest.TestCase):
             self.dispatch()
         self.launch.assert_not_called()
         self.assertFalse((self.path / "job-1/scope.md").exists())
+        self.assertFalse((self.path / "events.log").exists())
 
     def test_status_and_list_read_matching_records(self):
         self.dispatch()
@@ -130,7 +133,7 @@ class BatchTests(unittest.TestCase):
         state = self.batch.status("job-1")
         self.assertEqual(state["exit_code"], 7)
         self.assertEqual(state["outcomes"][0]["outcome"], "failed")
-        self.assertEqual(len(state["events"]), 1)
+        self.assertEqual(len(state["events"]), 2)
         self.assertEqual(self.batch.list(), [state])
         (self.path / "link").symlink_to(self.path / "job-1")
         with self.assertRaises(Refused):
@@ -145,14 +148,6 @@ class BatchTests(unittest.TestCase):
         self.assertEqual(state["events"][-1], state["status"])
         self.assertEqual(state["exit_code"], 1)
         self.assertTrue((self.path / "job-1/scope.md").is_file())
-
-    def test_dispatch_records_window_closing_after_reservation(self):
-        with patch.object(self.batch, "check_window",
-                          side_effect=[None, None, Refused("no active check-in plan")]):
-            with self.assertRaisesRegex(Refused, "failed to launch job job-1"):
-                self.dispatch()
-        self.launch.assert_not_called()
-        self.assertEqual(self.batch.status("job-1")["exit_code"], 1)
 
     def finished_job(self):
         job = self.path / "job-1"
@@ -203,8 +198,8 @@ with (job / ".fix.lock").open("r+") as lock:
             result = self.batch.fix("job-1", "fix-1", "Adjust the test")
         self.assertEqual(processes[0].wait(timeout=5), 0)
         self.assertEqual(result["pid"], processes[0].pid)
-        self.assertEqual(result["runner"], "opencode")
-        self.assertEqual(result["model"], MODELS["deepseek"]["model"])
+        self.assertEqual(result["runner"], "agy")
+        self.assertEqual(result["model"], MODELS["hydrogen"]["model"])
         self.assertEqual(json.loads((self.path / "call.json").read_text()), {
             "args": ["job-1", "fix-1", result["runner"], result["model"]],
             "cwd": str(self.batch.directory), "batch": str(self.batch.directory), "spec": "Adjust the test", "stdin": "",
@@ -287,7 +282,6 @@ with (job / ".fix.lock").open("r+") as lock:
         self.launch.assert_not_called()
 
     def test_events_missing_log_and_cursor_pagination(self):
-        self.batch.plan_date = None
         self.assertEqual(self.batch.events(), {"events": [], "cursor": 0})
         log = self.path / "events.log"
         lines = [

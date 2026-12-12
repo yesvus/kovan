@@ -27,6 +27,8 @@ if any((arg == "/workspace" or arg.startswith("/workspace/")) and
 if "push" in args:
     assert args[-2] == "https://github.com/yesvus/titiz.git", args
     args[-2] = os.environ["ORIGIN"]
+if "fetch" in args:
+    args = [os.environ["ORIGIN"] if a == "https://github.com/yesvus/titiz.git" else a for a in args]
 git = os.environ["REAL_GIT"]
 if args[-4:] == ["remote", "get-url", "--all", "origin"]:
     result = subprocess.run([git, *args], stdout=subprocess.PIPE)
@@ -50,8 +52,14 @@ elif args[:2] == ["api", "repos/yesvus/titiz/pulls?state=open&per_page=100&page=
 elif args[-1] == ".status.name // empty":
     print(os.environ["STATUS_ERROR"], file=sys.stderr)
     sys.exit(1)
-elif args[:3] == ["api", "repos/yesvus/titiz/issues/2309", "--jq"] and "needs-triage" in args[3]:
-    print("false")
+elif args[:3] == ["api", "graphql", "--paginate"] and "projectItems" in " ".join(args):
+    assert args[3:9] == ["-f", "owner=yesvus", "-f", "repo=titiz", "-F", "number=2309"], args
+    assert args[-2] == "--jq" and ".project.number == 5" in args[-1], args
+    if os.environ.get("BOARD_READ_ERROR"):
+        print("gh: Not Found (HTTP 404)", file=sys.stderr)
+        sys.exit(1)
+    # The issue has no Project 5 item and falls back to native status at claim.
+    pass
 elif "pulls?state=open" in " ".join(args):
     print("42", "yesvus/titiz", os.environ["JOB_BRANCH"], os.environ["HEAD_SHA"], sep="\t")
 elif args[-1].startswith("[.labels"):
@@ -180,6 +188,26 @@ class RepositoryTests(unittest.TestCase):
                 self.assertNotEqual(result.returncode, 0, result)
                 self.assertFalse(self.worker.exists())
 
+    def _assert_selects_canonical_repo(self, name):
+        result = self.bash(f"""
+set -eu
+export KOVAN_PUSH_URL=/tmp/some-mirror.git
+source "{TOOLS / 'repository.sh'}"
+kovan_select_repo yesvus/{name}
+printf '%s\\n' "$checkout" "$repo_url" "$push_url"
+""")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        url = f"https://github.com/yesvus/{name}.git"
+        self.assertEqual(result.stdout.splitlines(), [f"/workspace/{name}", url, url])
+
+    def test_selects_active_product_repositories_with_canonical_urls(self):
+        for name in ("yesvus-landing", "birtedcom", "personal", "leotron-yesvus"):
+            with self.subTest(name=name):
+                self._assert_selects_canonical_repo(name)
+
+    def test_selects_kovan_repository_with_canonical_urls(self):
+        self._assert_selects_canonical_repo("kovan")
+
     def test_refuses_before_github_access(self):
         for repo in ("yesvus/unknown", "yesvus/kule"):
             with self.subTest(repo=repo):
@@ -244,9 +272,21 @@ kovan_check_fetch_url -C {repo}
         self.assertEqual((row["outcome"], row["stage"], row["repo"]), ("failed", "setup", REPO))
         self.assertEqual(self.gh_calls(), [])
 
-    def test_other_status_error_still_refuses(self):
-        self.env["STATUS_ERROR"] = "gh: Not Found (HTTP 404)"
+    def test_board_read_error_refuses_before_launch(self):
+        self.env["BOARD_READ_ERROR"] = "1"
         result = self.dispatch()
         self.assertNotEqual(result.returncode, 0, result)
-        self.assertIn("SKIP issue status unavailable", result.stdout)
+        self.assertEqual(result.stdout, "not dispatched job1: issue status unavailable\n")
+        self.assertFalse(self.job.exists())
+        self.assertFalse(self.worker.exists())
+        self.assertEqual([call[:3] for call in self.gh_calls()], [["api", "graphql", "--paginate"]])
+
+    def test_other_native_status_error_still_refuses(self):
+        self.env["STATUS_ERROR"] = "gh: Not Found (HTTP 404)"
+        self.job.mkdir()
+        (self.job / "scope.md").write_text("Do the work.")
+        result = self.run_shell("run-job", "job1", "2309", "codex", "fixture", "none", "none",
+                                "--repo", REPO)
+        self.assertIn("SKIP issue status unavailable", (self.job / "status").read_text())
+        self.assertFalse(self.worker.exists())
         self.assertFalse(any("-X" in call for call in self.gh_calls()))

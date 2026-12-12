@@ -238,7 +238,7 @@ class FixAccountingTest(KovanRunFixFixture):
                          ["usage_unavailable", "not_reported", "not_reported"])
 
     def test_signal_interrupts_quota_wait_and_preserves_usage(self):
-        for name in ("run-fix.sh", "repository.sh", "accounting.sh"):
+        for name in ("run-fix.sh", "repository.sh", "board.sh", "accounting.sh"):
             shutil.copy2(SCRIPT.with_name(name), self.batch)
         (self.job_dir / "fix1.md").write_text("Fix prompt\n")
         (self.batch / "job_usage.py").write_text(

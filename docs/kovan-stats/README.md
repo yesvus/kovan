@@ -21,8 +21,8 @@ makes no network calls.
 `--prom-out FILE` writes `kovan_window_*` gauges in Prometheus text exposition
 format (labels `window`, `shift`, `runner`, `model`, `outcome`, `phase`; no PR,
 issue, or job ID labels) suitable for the host `node_exporter` textfile
-collector (for example `/home/yesvus/srv/observability/textfile/kovan_window.prom`
-on the CI node).
+collector (for example `<node-exporter textfile directory>/kovan_window.prom`
+on Karga).
 
 The companion Grafana dashboard lives at
 `cluster/observability/grafana-dashboards/dashboards/kovan-lead-time.json`

@@ -47,13 +47,19 @@ if tool == "gh":
         if case not in {"fallback_claimed", "fallback_elsewhere", "fallback_failed", "missing_status", "no_commit"}:
             print("In progress" if case in {"claimed", "claimed_elsewhere"} or (
                 same_batch_claim and case != "label_restore_failed"
-            ) else "In review" if case == "in_review"
+            ) else "In review" if case == "in_review" else "Triage" if case == "triage"
                 else "Todo" if case == "label_claimed_todo" else "Backlog")
     elif args[-1] == '[.state, (.status.name // "")] | join("/")':
         current = os.environ["RESTORE_STATE"]
         if not current:
             sys.exit(14)
         print(current)
+    elif args[-1] == '[.labels[].name]':
+        if case == "labels_read_failed":
+            print("Label read rejected", file=sys.stderr)
+            sys.exit(14)
+        print(json.dumps({"openhands_labeled": ["area:ci", "executor:openhands"],
+                          "openhands_unlabeled": ["area:ci", "executor:openhands-other"]}.get(case, [])))
     elif args[-1] == '[.labels[].name]|index("in-progress")':
         if case == "fallback_failed":
             print("Label lookup rejected", file=sys.stderr)
@@ -145,7 +151,9 @@ elif tool == "git":
         for line in result.stdout.splitlines(keepends=True):
             sys.stdout.buffer.write(selected_url if line == origin else line)
         sys.exit(result.returncode)
-    if command == "ls-remote" and case == "setup_ls_remote_error":
+    if command == "fetch":
+        args = [os.environ["TEST_ORIGIN"] if a == os.environ["KOVAN_PUSH_URL"] else a for a in args]
+    if command == "ls-remote" and "--get-url" not in args and case == "setup_ls_remote_error":
         print("Origin unreachable", file=sys.stderr)
         sys.exit(128)
     if command == "worktree" and args[3] == "list" and os.environ.get("BAD_PUSH_URL") == "1":
@@ -204,7 +212,7 @@ elif tool == "codex":
     (scratch / "worker-file").write_text("temporary")
     (job / "keep").write_text("preserve")
     (scratch / "outside").symlink_to(job)
-    for var in ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN",
+    for var in ("GH_TOKEN", "KOVAN_PROJECT_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN",
                 "GITHUB_ENTERPRISE_TOKEN", "SSH_AUTH_SOCK", "DOCKER_AUTH_CONFIG"):
         assert var not in os.environ
     assert Path(os.environ["GH_CONFIG_DIR"]).name == "nogh"
@@ -275,7 +283,8 @@ class KovanRunJobMixin(unittest.TestCase):
     codex_stub = None
     prepare_base = None
     accounting_keys = (
-        "usage wall_seconds tier task_class tokens_in tokens_out tokens_reason quota_delta quota_reason estimated exit_code"
+        "usage wall_seconds tier task_class tokens_in tokens_out tokens_reason quota_delta quota_reason estimated exit_code "
+        "prereview_status prereview_skip_reason prereview_findings prereview_fix_committed"
     ).split()
     def run_job(self, case, *, installed=False, same_batch_claim=False, label_state=None, label_writes=(),
                 pr_label_writes=(), risk_label_write="risk:medium", restore_state="open/In progress",
@@ -311,7 +320,7 @@ class KovanRunJobMixin(unittest.TestCase):
                 (batch / "job1/scope.md").write_text("" if case == "empty_scope" else "Do the work.\n")
             if installed:
                 script = Path(shutil.copy2(SCRIPT, batch))
-                for name in ("repository.sh", "accounting.sh"):
+                for name in ("repository.sh", "board.sh", "accounting.sh", "prereview.sh"):
                     shutil.copy2(SCRIPT.with_name(name), batch)
                 if case != "missing_risk_floor":
                     shutil.copy2(SCRIPT.parents[2] / "scripts/ci/pr_risk_floor.py", batch)
@@ -436,7 +445,7 @@ class KovanRunJobMixin(unittest.TestCase):
                     "TEST_DECOY": str(decoy),
                     "TEST_BATCH": str(batch),
                     **({"KOVAN_TASK_CLASS": task_class} if task_class is not None else {}),
-                    **dict.fromkeys(("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN",
+                    **dict.fromkeys(("GH_TOKEN", "KOVAN_PROJECT_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN",
                                      "GITHUB_ENTERPRISE_TOKEN", "SSH_AUTH_SOCK", "DOCKER_AUTH_CONFIG"), "fake"),
                     **overrides,
                     **(broker_env or {}),
@@ -468,6 +477,7 @@ class KovanRunJobMixin(unittest.TestCase):
             if broker_env:
                 if case == "success":
                     self.last_open_prs = (batch / "job1/open-prs.json").read_text()
+                self.last_outcomes = [json.loads(line) for line in (batch / "outcomes.jsonl").read_text().splitlines()]
                 return result, (batch / "events.log").read_text()
             status_path = batch / "job1/status"
             self.last_status = status_path.read_text() if status_path.exists() else ""
@@ -499,7 +509,8 @@ class KovanRunJobMixin(unittest.TestCase):
                 self.assertEqual(calls, [])
                 self.assertIn("FAIL setup rc=1 missing or empty scope", (batch / "job1/status").read_text())
             skipped = {"claimed_elsewhere", "fallback_elsewhere", "fallback_failed", "in_review",
-                       "label_claimed_backlog", "label_claimed_todo", "status_read_failed"} | SCOPE_CASES
+                       "label_claimed_backlog", "label_claimed_todo", "status_read_failed",
+                       "triage", "openhands_labeled", "labels_read_failed"} | SCOPE_CASES
             blocked = invalid_push or case in skipped | {
                 "label_write_failed", "claim_comment", "setup_label_collision",
                 "setup_existing_branch", "setup_existing_path", "setup_registered",
@@ -552,7 +563,8 @@ class KovanRunJobMixin(unittest.TestCase):
             if row["stage"] in {"claim", "setup"}:
                 self.assertFalse(any(message.startswith("start ") for message in messages))
             elif case == "success":
-                self.assertTrue(messages[0].startswith("start "))
+                non_warn = [message for message in messages if not message.startswith("WARN ")]
+                self.assertTrue(non_warn and non_warn[0].startswith("start "), messages)
             self.assertRegex(row.pop("started_at"), r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
             self.assertRegex(row.pop("finished_at"), r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
             head = row.pop("head")
@@ -598,15 +610,14 @@ class KovanRunJobMixin(unittest.TestCase):
             )
             status_read_failed = case == "status_read_failed"
             self.assertEqual(any(call[-1].startswith("[.labels") for call in calls),
-                             case not in {"in_review", "status_read_failed"} | SCOPE_CASES)
+                             case not in {"in_review", "status_read_failed", "triage"} | SCOPE_CASES)
             if status_read_failed:
                 self.assertIn("SKIP issue status unavailable", (batch / "job1/status").read_text())
             report_path = batch / "job1/report.log"
             report = report_path.read_text() if report_path.exists() else ""
-            self.assertEqual(
-                [line for line in report.splitlines() if line.startswith("skip status restore:")],
-                [f"skip status restore: {restore_skip}"] if restore_skip else [],
-            )
+            self.last_report = report
+            restores = [line for line in report.splitlines() if line.startswith("skip status restore:")]
+            self.assertEqual(restores, [f"skip status restore: {restore_skip}"] if restore_skip else [])
             if case == "status_writes":
                 for status in ("In progress", "In review"):
                     self.assertIn(f"WARN failed to set issue status to {status}", report)

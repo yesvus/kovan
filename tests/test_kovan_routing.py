@@ -15,15 +15,38 @@ from tools.kovan.routing import MODELS, TABLE, Refused, main, override, quota, q
 ROSTER = Path(__file__).resolve().parents[1] / "docs/agents/roster.md"
 
 
+def roster_aliases(text, roster_names):
+    """Aliases a roster routing cell names, in order.
+
+    The roster writes an agy model as "agy <alias> (`<model>`)", and a cell
+    may also mention another variant as an escalation note. The first model
+    after the alias decides which alias the cell names.
+    """
+    found = []
+    for key, name in roster_names.items():
+        start = text.find(name)
+        if start < 0:
+            continue
+        if name.startswith("agy "):
+            tail = text[start + len(name):]
+            mention = min((entry["model"] for entry in MODELS.values() if entry["model"] in tail),
+                          key=tail.index, default=None)
+            if mention not in (None, MODELS[key]["model"]):
+                continue
+        found.append((start, key))
+    return [key for _, key in sorted(found)]
+
+
 def usage(codex_short=12, codex_week=15, agy_short=20, agy_week=25):
     return {"codex": {"five_hour": codex_short, "seven_day": codex_week},
-            "antigravity": {"gemini-5h": agy_short, "gemini-weekly": agy_week}}
+            "antigravity": {"gemini-5h": agy_short, "gemini-weekly": agy_week},
+            "opencode": {"five_hour": 12, "weekly": 15, "monthly": 20}}
 
 
 class RoutingTests(unittest.TestCase):
     def test_all_task_classes(self):
         expected = {
-            "exact-spec": "deepseek", "small-review-fix": "deepseek",
+            "exact-spec": "hydrogen", "small-review-fix": "hydrogen", "page-design": "hydrogen",
             "bulk-mechanical": None, "mechanical-multi-file": "luna",
             "web-research": None, "needs-judgment": "sol",
             "hard-problem": None, "orchestrator-only": None, "pr-review": None,
@@ -39,6 +62,13 @@ class RoutingTests(unittest.TestCase):
                     self.assertEqual(choice["model"], MODELS[model]["model"])
                     self.assertEqual(choice["runner"], MODELS[model]["runner"])
                     self.assertEqual(choice["reason"], "roster first choice")
+
+    def test_page_design_escalation_resolves_to_neon_high(self):
+        rule = TABLE["tasks"]["page-design"]
+        self.assertEqual(MODELS[rule["fallback"]]["model"], "gemini-4-neon-medium")
+        self.assertEqual(
+            [MODELS[name]["model"] for name in rule["escalation"]], ["gemini-4-neon-high"]
+        )
 
     def test_headroom_thresholds_and_escalation(self):
         task = "mechanical-multi-file"
@@ -79,6 +109,20 @@ class RoutingTests(unittest.TestCase):
                 else:
                     self.assertIn(expected, reason)
 
+    def test_opencode_quota_boundaries(self):
+        cases = [
+            ({"five_hour": 85, "weekly": 94.9, "monthly": 94.9}, None),
+            ({"five_hour": 86, "weekly": 94, "monthly": 94}, "opencode five_hour is above 85%"),
+            ({"five_hour": 85, "weekly": 95, "monthly": 94}, "opencode weekly is at or above 95%"),
+            ({"five_hour": 85, "weekly": 94, "monthly": 95}, "opencode monthly is at or above 95%"),
+            ({"five_hour": 85, "weekly": 94}, "opencode quota is incomplete"),
+            ({}, "opencode quota is incomplete"),
+        ]
+        for windows, expected in cases:
+            with self.subTest(windows=windows):
+                metrics = {"opencode": windows} if windows else {}
+                self.assertEqual(quota_block(MODELS["deepseek"], metrics), expected)
+
     def test_roster_routing_cells_match_the_table(self):
         roster_table = ROSTER.read_text().split("## Routing\n", 1)[1].split("\n\n- ", 1)[0]
         rows = [line.strip("|").split("|") for line in roster_table.splitlines() if line.startswith("|")][2:]
@@ -86,6 +130,7 @@ class RoutingTests(unittest.TestCase):
             "deepseek": "deepseek-v4.1-flash", "mimo": "mimo-v2.6-flash",
             "luna": "gpt-6-luna", "sol": "gpt-6.2-sol",
             "hydrogen": "agy hydrogen", "neon": "agy neon",
+            "neon-high": "agy neon",
             "haiku": "Haiku subagent", "sonnet": "Sonnet subagent",
             "opus": "Opus subagent",
             "orchestrator": "orchestrator", "titiz": "Titiz",
@@ -100,9 +145,7 @@ class RoutingTests(unittest.TestCase):
                           rule["escalation"]]
             ):
                 with self.subTest(task=task, cell=text):
-                    found = sorted((text.index(name), key) for key, name in roster_names.items()
-                                   if name in text)
-                    self.assertEqual([key for _, key in found], expected)
+                    self.assertEqual(roster_aliases(text, roster_names), expected)
 
     @patch("tools.kovan.routing.urlopen")
     def test_quota_query_uses_worst_series(self, request):
@@ -179,7 +222,7 @@ class RoutingCliTests(unittest.TestCase):
     def test_cli_prints_runner_model_reason(self, mock_quota):
         rc, out, err = self.run_cli(["exact-spec"], env={"KOVAN_PROMETHEUS_URL": "http://prom.invalid"})
         self.assertEqual((rc, err), (0, ""))
-        self.assertEqual(out, f"{MODELS['deepseek']['runner']} {MODELS['deepseek']['model']} roster first choice\n")
+        self.assertEqual(out, f"{MODELS['hydrogen']['runner']} {MODELS['hydrogen']['model']} roster first choice\n")
         mock_quota.assert_called_once_with("http://prom.invalid")
 
     @patch("tools.kovan.routing.quota", return_value=usage(codex_short=86))

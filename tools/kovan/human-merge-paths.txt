@@ -1,0 +1,14 @@
+# Paths that require a human merge.
+# One glob per line; blank lines and # comments are ignored.
+.github/workflows/**
+AGENTS.md
+CLAUDE.md
+docs/agents/roster.md
+.github/pull_request_template.md
+docs/github-labels.md
+docs/rfcs/README.md
+runbooks/argocd-auto-registration.md
+docs/secrets/SEALEDSECRETS_RETIREMENT.md
+decisions/**
+.claude/skills/**
+docs/check-ins/**

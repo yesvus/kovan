@@ -64,6 +64,7 @@ J=$(cd "${KOVAN_BATCH_DIR:-$(dirname -- "${BASH_SOURCE[0]}")}" && pwd -P) || exi
 tool_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
 # shellcheck source=tools/kovan/repository.sh
 source "$tool_dir/repository.sh"
+[[ -f $tool_dir/board.sh && -r $tool_dir/board.sh ]] || { printf 'Board helper unavailable: %s\n' "$tool_dir/board.sh" >&2; exit 1; }
 # shellcheck source=tools/kovan/accounting.sh
 source "$tool_dir/accounting.sh"
 
@@ -397,26 +398,62 @@ for generic_helper in "${generic_helpers[@]}" "${system_generic_helpers[@]}" "${
     exit 1
   fi
 done
-push_credential_args=()
-if [[ "$push_url" =~ ^(https?://)([^/?\#]+) ]]; then
-  helper_key="credential.${BASH_REMATCH[1]}${BASH_REMATCH[2]##*@}.helper"
-  # Git returns 1 when the key has no values. NUL delimiters preserve helper commands.
-  mapfile -d '' -t push_helpers < <(pgit config --global --null --get-all "$helper_key" 2>/dev/null)
-  wait "$!" || [[ $? == 1 ]] || { rc=$?; st "FAIL push-setup rc=$rc"; exit "$rc"; }
-  # Replay every snapshot entry in order; an empty value resets the helper list.
-  push_credential_args=(-c "$helper_key=")
-  for helper in "${push_helpers[@]}"; do
-    push_credential_args+=(-c "$helper_key=$helper")
-  done
-fi
+kovan_snapshot_https_helpers "$push_url" || { rc=$?; st "FAIL push-setup rc=$rc"; exit "$rc"; }
+push_credential_args=("${kovan_credential_args[@]}")
 
-pgit -C "$wt" fetch -q -- origin "refs/heads/$branch" >> "$log" 2>&1 || { rc=$?; st "FAIL sync rc=$rc"; exit "$rc"; }
-pgit -C "$wt" merge -q --ff-only FETCH_HEAD >> "$log" 2>&1 || { rc=$?; st "FAIL sync rc=$rc"; exit "$rc"; }
-if [[ "$(pgit -C "$wt" rev-parse HEAD 2>> "$log")" != "$(pgit -C "$wt" rev-parse FETCH_HEAD 2>> "$log")" ]]; then
+# Use the base recorded by run-job for a completed PR creation, ignoring fix events.
+base_branch=
+if [[ -f "$d/status" && ! -L "$d/status" ]]; then
+  base_branch=$(awk -v job="$id" -v pr_prefix="pr=https://github.com/$repository/pull/" '
+    $2 == job && $3 ~ /^#[0-9]+$/ {
+      if ($4 == "fetched" && $5 ~ /^base=/) base[$3] = substr($5, 6)
+      if ($4 == "DONE" && index($5, pr_prefix) == 1) pr_base = base[$3]
+    }
+    END { print pr_base }
+  ' "$d/status") || base_branch=
+fi
+if [[ -z "$base_branch" ]] || ! pgit -C "$wt" check-ref-format "refs/heads/$base_branch"; then
+  kovan_read_base "$wt" || base_branch=$(kovan_remote_head "$wt" 2>> "$log") || base_branch=
+elif [[ "$base_branch" != "$branch" ]]; then
+  base_check_rc=0
+  kovan_remote_branch_exists "$wt" "$base_branch" 2>> "$log" || base_check_rc=$?
+  if (( base_check_rc == 2 )); then
+    st "WARN recorded base $base_branch gone on origin; using remote HEAD"
+    base_branch=$(kovan_remote_head "$wt" 2>> "$log") || base_branch=
+    if [[ "$base_branch" == "$branch" ]]; then base_branch=; fi
+  fi
+fi
+fetch_refspecs=("+refs/heads/$branch:refs/remotes/origin/$branch")
+fetched_base=
+fetched_refs="the PR head"
+if [[ -n "$base_branch" ]] && pgit -C "$wt" check-ref-format "refs/heads/$base_branch"; then
+  if [[ "$base_branch" != "$branch" ]]; then
+    fetch_refspecs=("+refs/heads/$base_branch:refs/remotes/origin/$base_branch" "${fetch_refspecs[@]}")
+  elif [[ -f "$d/repo" ]]; then
+    st "FAIL repository checkout or branch mismatch"
+    exit 1
+  fi
+elif [[ -f "$d/repo" ]]; then
+  st "FAIL sync rc=1"
+  exit 1
+else
+  base_branch=
+  st "WARN base branch unresolved; skipping base fetch"
+fi
+kovan_fetch_origin "$wt" "${fetch_refspecs[@]}" >> "$log" 2>&1 || { rc=$?; st "FAIL sync rc=$rc"; exit "$rc"; }
+head_sha=$(pgit -C "$wt" rev-parse --verify "refs/remotes/origin/$branch^{commit}" 2>> "$log") || { rc=$?; st "FAIL sync rc=$rc"; exit "$rc"; }
+if [[ -n "$base_branch" ]]; then
+  base_sha=$(pgit -C "$wt" rev-parse --verify "refs/remotes/origin/$base_branch^{commit}" 2>> "$log") || { rc=$?; st "FAIL sync rc=$rc"; exit "$rc"; }
+  fetched_base="base=$base_branch base_sha=$base_sha "
+  fetched_refs="the base and PR head"
+fi
+pgit -C "$wt" merge -q --ff-only "$head_sha" >> "$log" 2>&1 || { rc=$?; st "FAIL sync rc=$rc"; exit "$rc"; }
+if [[ "$(pgit -C "$wt" rev-parse HEAD 2>> "$log")" != "$head_sha" ]]; then
   st "FAIL local-ahead"
   exit 1
 fi
-before=$(pgit -C "$wt" rev-parse HEAD 2>> "$log") || { rc=$?; st "FAIL rev-parse rc=$rc"; exit "$rc"; }
+before=$head_sha
+st "fetched ${fetched_base}head=$branch head_sha=$head_sha"
 
 push_refspec="HEAD:refs/heads/$branch"
 objects=$(pgit -C "$wt" rev-parse --path-format=absolute --git-path objects 2>> "$log") || { rc=$?; st "FAIL push-setup rc=$rc"; exit "$rc"; }
@@ -433,19 +470,19 @@ event_time=$worker_started_at st "start runner=$runner model=$model branch=$bran
   printf '%s\n' "$BASHPID" > "$pid_file"
   # The runner expands positional parameters inside the child shell.
   # shellcheck disable=SC2016
-  exec env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN \
+  exec env -u GH_TOKEN -u KOVAN_PROJECT_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN \
     -u SSH_AUTH_SOCK -u GIT_CONFIG_PARAMETERS -u GIT_ASKPASS -u SSH_ASKPASS -u DOCKER_AUTH_CONFIG \
     GH_CONFIG_DIR="$J/nogh" GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND=false \
     GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0= \
     setsid timeout --kill-after="$worker_kill_after" "$fix_timeout" bash -c '
       p=$(cat "$2") || exit
-      p=$(printf "%s\n\n%s" "$p" "Finish by committing all changes in one commit with an imperative message. The worktree must be clean when you finish.")
+      p=$(printf "%s\n\n%s" "$p" "The dispatcher has already fetched $5; do not run git fetch or pull. Finish by committing all changes in one commit with an imperative message. The worktree must be clean when you finish.")
       case "$0" in
         codex)    exec codex exec -m "$1" --dangerously-bypass-approvals-and-sandbox -C "$PWD" --add-dir "$4" -o "$3" "$p" ;;
         agy)      exec agy -p "$p" --model "$1" --dangerously-skip-permissions --add-dir "$4" > "$3" ;;
         opencode) exec opencode run --auto -m "$1" "$p" > "$3" ;;
         *)        printf "Unknown runner: %s\n" "$0" >&2; exit 2 ;;
-      esac' "$runner" "$model" "$spec" "$raw_out" "$d"
+      esac' "$runner" "$model" "$spec" "$raw_out" "$d" "$fetched_refs"
 ) </dev/null >> "$log" 2>&1 &
 runner_pid=$!
 

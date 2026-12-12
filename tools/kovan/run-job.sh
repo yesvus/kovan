@@ -5,13 +5,13 @@ set -uo pipefail
 export AGY_CLI_AUTO_COMPACT_OVERRIDE=240K
 
 requested_base=
-if (( $# >= 8 )) && [[ ${@: -2:1} == --base && -n ${@: -1} ]]; then
-  requested_base=${@: -1}
+if (( $# >= 8 )) && [[ "${*: -2:1}" == --base && -n "${*: -1}" ]]; then
+  requested_base="${*: -1}"
   set -- "${@:1:$#-2}"
 fi
 requested_repo=
-if (( $# >= 8 )) && [[ ${@: -2:1} == --repo && -n ${@: -1} ]]; then
-  requested_repo=${@: -1}
+if (( $# >= 8 )) && [[ "${*: -2:1}" == --repo && -n "${*: -1}" ]]; then
+  requested_repo="${*: -1}"
   set -- "${@:1:$#-2}"
 fi
 if (( $# < 6 || $# > 7 )) || [[ ${7:-} == --* ]]; then
@@ -25,10 +25,14 @@ J=$(cd "${KOVAN_BATCH_DIR:-$(dirname -- "${BASH_SOURCE[0]}")}" && pwd -P) || exi
 tool_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd) || exit 1
 # shellcheck source=tools/kovan/repository.sh
 source "$tool_dir/repository.sh" || exit 1
+# shellcheck source=tools/kovan/board.sh
+source "$tool_dir/board.sh" || exit 1
 # shellcheck source=tools/kovan/accounting.sh
 source "$tool_dir/accounting.sh" || exit 1
+# shellcheck source=tools/kovan/prereview.sh
+if [[ -f "$tool_dir/prereview.sh" ]]; then source "$tool_dir/prereview.sh" || exit 1; fi
 
-kgh() { "$tool_dir/kgh" "$repository" "$@"; }
+kgh() { KOVAN_JOB_CAPABILITY_FILE= "$tool_dir/kgh" "$repository" "$@"; }
 
 github() {
   local broker_args=()
@@ -54,10 +58,11 @@ wt=$d/wt
 log=$d/log.txt
 repository=$kovan_default_repo
 started_at=$(date -u +%FT%TZ)
-release_claim=0
-owns_label=0
-restore_status=
-project_status=1
+release_claim=0 owns_label=0 restore_status= native_status_writable=1
+board_item= board_lookup_failed=0
+draft_mode=0 draft_number= draft_node= draft_item= draft_active=0
+issue_item_removed=0 reuse_number=
+initial_plan="chore: initial plan for #$issue"
 
 pgit() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
 
@@ -83,57 +88,11 @@ st() {
   echo "${event_time:-$(date -u +%FT%TZ)} $id #$issue $*" | tee -a "$d/status" >> "$J/events.log"
 }
 
-set_issue_status() {
-  local status=$1
-  (( project_status )) || return 1
-  local rc
-  if [[ -n ${KOVAN_GITHUB_BROKER:-} ]]; then
-    kgh issue-status json "number=$issue" "status=$status" >/dev/null 2>&1
-    rc=$?
-    case $rc in
-      0) return 0 ;;
-      43|44) project_status=0 ;;
-    esac
-  elif gh api -X PATCH "$issue_api" -f "status=$status" >/dev/null 2>&1; then
-    return 0
-  fi
-  printf 'WARN failed to set issue status to %s\n' "$status" >> "$d/report.log"
-  return 1
-}
-
-report() {
-  local current reason=
-  github issue-comment json "number=$issue" "body=$1" -- \
-    gh api -X POST "$issue_api/comments" -f body="$1" >> "$d/report.log" 2>&1 ||
-    st "WARN outcome comment failed"
-  if (( release_claim )); then
-    if [[ -n "$restore_status" ]]; then
-      if ! current=$(github issue-get state "number=$issue" -- \
-        gh api "$issue_api" --jq '[.state, (.status.name // "")] | join("/")' 2>/dev/null); then
-        reason="issue state or status unavailable"
-      elif [[ "$current" != open/* ]]; then
-        reason="issue is not open"
-      elif [[ "$current" != "open/In progress" ]]; then
-        reason="issue status is no longer In progress"
-      fi
-      if [[ -n "$reason" ]]; then
-        printf 'skip status restore: %s\n' "$reason" >> "$d/report.log"
-      else
-        set_issue_status "$restore_status" || :
-      fi
-    fi
-    if (( owns_label )); then
-      github label-remove json "number=$issue" label=in-progress -- \
-        gh api -X DELETE "$issue_api/labels/in-progress" >> "$d/report.log" 2>&1 ||
-        st "WARN label removal failed"
-    fi
-  fi
-}
-
 fail() {
   local stage=$1 rc=$2
   st "FAIL $stage rc=$rc"
   record failed "$stage" || st "WARN outcome record failed"
+  close_draft "Job $id failed at $stage (exit $rc)." || :
   report "$(printf 'Job %s failed at %s (exit %s). Runner: %s. Model: %s. The log stays in the batch directory and is not posted here.' \
     "$id" "$stage" "$rc" "$at" "$am")"
   exit "$rc"
@@ -141,6 +100,29 @@ fail() {
 
 fill() {
   sed -e "s#{{ISSUE}}#$issue#g" -e "s#{{DIR}}#$d#g" -e "s#{{BRANCH}}#$br#g" "$J/$1" > "$d/$1"
+}
+
+# Resume only an unoccupied branch with the empty dispatcher commit. Worker
+# commits and divergent local refs require reconciliation before dispatch.
+resume_plan() {
+  local repo=$1 ref=$2 remote=$3 remote_head branch_head head parent subject
+  branch_head=$(git -C "$repo" rev-parse --verify "$ref" 2>/dev/null) || branch_head=
+  if [[ -n "$remote" ]]; then
+    remote_head=${remote%%$'\t'*}
+    [[ -z "$branch_head" || "$branch_head" == "$remote_head" ]] || return 1
+    git -C "$repo" fetch -q --no-tags --no-write-fetch-head origin "$remote_head" || return
+  else
+    [[ -z "$reuse_number" ]] || return 1
+  fi
+  head=${branch_head:-${remote_head:-}}
+  subject=$(pgit -C "$repo" show -s --format=%s "$head") || return
+  parent=$(pgit -C "$repo" rev-parse "$head^") || return
+  [[ "$subject" == "$initial_plan" ]] &&
+    pgit -C "$repo" diff --quiet "$parent" "$head" || return 1
+  if [[ -z "$branch_head" ]]; then
+    git -C "$repo" branch --no-track "${ref#refs/heads/}" "$head" || return
+  fi
+  printf '%s\n' "$head"
 }
 
 setup() (
@@ -167,6 +149,22 @@ setup() (
       timeout 20 git -C "$repo" ls-remote --exit-code origin "$cand_ref" >/dev/null
       rc=$?
     fi
+    if (( draft_mode )) && [[ "$cand" == "$br" ]] && (( rc == 0 )) &&
+      ! grep -Fxq -- "branch $cand_ref" <<< "$registered"; then
+      keep_claim=1
+      local remote_ref plan_head
+      remote_ref=$(timeout 20 git -C "$repo" ls-remote origin "$cand_ref") || return
+      if plan_head=$(resume_plan "$repo" "$cand_ref" "$remote_ref"); then
+        git -C "$repo" worktree add -q "$wt" "$br" >&2 &&
+          fill author.md && fill review.md && printf '%s\n%s\nexisting-plan\n' "$plan_head" "$br"
+        return
+      fi
+    fi
+    if [[ -n "$reuse_number" ]]; then
+      keep_claim=1
+      echo "The existing draft branch cannot be resumed safely." >&2
+      return 1
+    fi
     case $rc in
       0)
         keep_claim=1
@@ -192,7 +190,7 @@ setup() (
   fi
 
   if [[ -z "$requested_base" ]]; then
-    git -C "$repo" fetch -q origin "refs/heads/$base_branch" || return
+    kovan_fetch_origin "$repo" --timeout 60 "+refs/heads/$base_branch:refs/remotes/origin/$base_branch" || return
   fi
   git -C "$repo" branch --no-track "$br" "${base_sha:-refs/remotes/origin/$base_branch}" || return
   git -C "$repo" worktree add -q "$wt" "$br" >&2 &&
@@ -220,6 +218,7 @@ temp_root=
 runner_pid=
 
 cleanup() {
+  revoke_broker_job
   if [[ -n "$runner_pid" ]]; then
     kill -KILL -- "-$runner_pid" 2>/dev/null || kill -KILL "$runner_pid" 2>/dev/null || true
     wait "$runner_pid" 2>/dev/null || true
@@ -231,23 +230,26 @@ cleanup() {
   fi
 }
 
-start_worker() {
+start_runner() {
+  local runner_tool=$1 runner_model=$2 prompt_file=$3 out_file=$4 timeout_limit=$5
   (
     cd "$wt" || exit
-    # The runner expands positional parameters inside the child shell.
     # shellcheck disable=SC2016
-    exec env -u GH_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN \
+    exec ${broker_worker_launcher:+"$broker_worker_launcher"} env -u GH_TOKEN -u KOVAN_PROJECT_TOKEN -u GITHUB_TOKEN -u GH_ENTERPRISE_TOKEN -u GITHUB_ENTERPRISE_TOKEN \
       -u SSH_AUTH_SOCK -u GIT_CONFIG_PARAMETERS -u GIT_ASKPASS -u SSH_ASKPASS -u DOCKER_AUTH_CONFIG \
+      KOVAN_JOB_CAPABILITY_FILE="${broker_capability_file:-}" KOVAN_BROKER_WORKER_UID="${KOVAN_BROKER_WORKER_UID:-10001}" \
       GH_CONFIG_DIR="$J/nogh" GIT_TERMINAL_PROMPT=0 GIT_SSH_COMMAND=false \
       GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=credential.helper GIT_CONFIG_VALUE_0= \
-      setsid timeout --kill-after=30s 100m bash -c '
+      setsid timeout --kill-after=30s "$timeout_limit" bash -c '
+        [[ -z "$KOVAN_JOB_CAPABILITY_FILE" || "$UID" == "$KOVAN_BROKER_WORKER_UID" ]] || exit 1
         p=$(cat "$2") || exit
+        p=$(printf "%s\n\n%s" "$p" "The dispatcher has already fetched the base branch; do not run git fetch or pull.")
         case "$0" in
           codex)    codex exec -m "$1" --dangerously-bypass-approvals-and-sandbox -C "$PWD" --add-dir "$4" -o "$3" "$p" ;;
           agy)      agy -p "$p" --model "$1" --dangerously-skip-permissions --add-dir "$4" > "$3" ;;
           opencode) opencode run --auto -m "$1" "$p" > "$3" ;;
           *)        printf "Unknown runner: %s\n" "$0" >&2; exit 2 ;;
-        esac' "$at" "$am" "$d/author.md" "$d/author.out" "$d"
+        esac' "$runner_tool" "$runner_model" "$prompt_file" "$out_file" "$d"
   ) </dev/null >> "$log" 2>&1 &
   runner_pid=$!
 }
@@ -264,7 +266,12 @@ on_signal() {
   trap '' HUP INT TERM
   cancel_accounting
   cleanup
-  runner_pid= temp_root=
+  runner_pid=
+  temp_root=
+  if (( draft_active )); then
+    close_draft "Job $id stopped before the draft was ready for review." || :
+    report "Job $id stopped (exit $rc)."
+  fi
   if [[ -n ${worker_started_at:-} && -z ${outcome_recorded:-} ]]; then
     worker_finished_at=${worker_finished_at:-$(date -u +%FT%T.%NZ)}
     event_time=$worker_finished_at st "end rc=$rc"
@@ -306,7 +313,7 @@ if ! kovan_check_push_url -C "$checkout" 2>> "$setup_log"; then
   printf 'Expected exactly one push URL matching the selected repository.\n' >> "$setup_log"
   refuse_setup 'checkout missing or push URL mismatch'
 fi
-if ! kovan_check_fetch_url -C "$checkout" 2>> "$setup_log"; then
+if ! kovan_resolve_fetch_url -C "$checkout" >/dev/null 2>> "$setup_log"; then
   printf 'Expected exactly one origin fetch URL matching the selected repository. Fix it with: git -C %s config --replace-all remote.origin.url %s\n' "$checkout" "$repo_url" >> "$setup_log"
   refuse_setup 'origin fetch URL mismatch'
 fi
@@ -324,7 +331,7 @@ if [[ -n "$requested_base" ]]; then
     ! pgit -C "$checkout" check-ref-format "refs/heads/$requested_base"; then
     refuse_setup 'invalid base branch name'
   fi
-  timeout 20 git -C "$checkout" fetch -q --no-tags origin \
+  kovan_fetch_origin "$checkout" --timeout 20 \
     "+refs/heads/$requested_base:refs/remotes/origin/$requested_base" 2>> "$setup_log" ||
     refuse_setup "base branch $requested_base is missing from origin or could not be fetched"
   kovan_verify_parent_pr
@@ -336,8 +343,10 @@ github issue-get issue "number=$issue" -- \
 github issue-comments comments "number=$issue" -- \
   gh api --paginate "$issue_api/comments?per_page=100" --jq '.[] | "\n---\n\(.user.login) \(.created_at):\n\(.body)"' >> "$d/issue.md" 2>&1
 claim_log=$d/claim.log
-if ! status=$(github issue-get status "number=$issue" -- \
-  gh api "$issue_api" --jq '.status.name // empty' 2> "$claim_log"); then
+status=
+load_board_row_for_claim
+if [[ -z "$status" ]] && ! status=$(github issue-get status "number=$issue" -- \
+  gh api "$issue_api" --jq '.status.name // empty' 2>> "$claim_log"); then
   if [[ "$repository" != "$kovan_default_repo" ]] &&
     grep -Eixq '(gh: )?issue (is )?not on the project( \(HTTP 404\))?\.?' "$claim_log"; then
     status=
@@ -347,51 +356,40 @@ if ! status=$(github issue-get status "number=$issue" -- \
     exit 0
   fi
 fi
-if [[ "$repository" != "$kovan_default_repo" && -z "$status" ]]; then
-  project_status=0
+if [[ "$repository" != "$kovan_default_repo" && -z "$status" && -z "$board_item" ]]; then
+  native_status_writable=0
 fi
-if [[ "$status" == "In review" ]]; then
-  st "SKIP issue in review (reset the status to Todo if its PR was closed unmerged)"
+skip_triage_claim "$status"
+if [[ "$status" == "In review" || "$status" == "Waiting Human" ]]; then
+  if [[ "$status" == "Waiting Human" ]]; then
+    st "SKIP issue waiting on the Owner"
+  else
+    st "SKIP issue in review (reset the status to Todo if its PR was closed unmerged)"
+  fi
   record no_change claim || st "WARN outcome record failed"
   exit 0
 fi
-claim=$(github issue-get claim "number=$issue" -- \
-  gh api "$issue_api" --jq '[.labels[].name]|index("in-progress")' 2>> "$claim_log") ||
-  fail claim "$?" "$claim_log"
-has_label=0
-if [[ -n "$claim" && "$claim" != null ]]; then
-  has_label=1
+# The OpenHands pilot automation owns labeled issues; skip before any claim write.
+if ! issue_labels=$(github issue-get labels "number=$issue" -- \
+  gh api "$issue_api" --jq '[.labels[].name]' 2>> "$claim_log"); then
+  st "SKIP issue labels unavailable"
+  record no_change claim || st "WARN outcome record failed"
+  exit 0
 fi
-if [[ "$status" == "In progress" ]] || (( has_label )); then
-  last_claim=$(github issue-comments claim-comments "number=$issue" -- \
-    gh api --paginate "$issue_api/comments?per_page=100" \
-    --jq '.[] | select(.body | startswith("Claimed: Tezgah batch")) | .body | split("\n")[0]' \
-    2>> "$claim_log" | tail -n 1) || fail claim "$?" "$claim_log"
-  if [[ "$last_claim" != "Claimed: Tezgah batch $batch job "* ]]; then
-    st "SKIP claimed by someone else"
-    record no_change claim || st "WARN outcome record failed"
-    exit 0
-  fi
-  release_claim=1
-  owns_label=$has_label
-  if [[ "$status" == "In progress" ]]; then
-    restore_status=Todo
-  elif set_issue_status "In progress"; then
-    restore_status=${status:-Todo}
-  fi
+if python3 -I -c 'import json, sys; d = json.load(sys.stdin); n = d if isinstance(d, list) else d.get("labels", []); sys.exit(0 if "executor:openhands" in n else 1)' <<< "$issue_labels"; then
+  st "SKIP issue queued for the OpenHands executor pilot (executor:openhands)"
+  record no_change claim || st "WARN outcome record failed"
+  exit 0
+fi
+# The issue context includes the title on its first line.
+IFS= read -r issue_heading < "$d/issue.md" || :
+issue_title=${issue_heading#"# #$issue "}
+if [[ -n ${KOVAN_GITHUB_BROKER:-} ]]; then
+  st "WARN broker lacks draft lifecycle operations; creating the PR at job completion"
+elif [[ "$issue_heading" == "# #$issue "* && -n "$issue_title" ]]; then
+  draft_mode=1
 else
-  if set_issue_status "In progress"; then
-    restore_status=${status:-Todo}
-  else
-    github label-add json "number=$issue" labels=in-progress -- \
-      gh api -X POST "$issue_api/labels" -f 'labels[]=in-progress' > "$claim_log" 2>&1 ||
-      fail claim "$?" "$claim_log"
-    owns_label=1
-  fi
-  release_claim=1
-  github issue-comment json "number=$issue" "body=Claimed: Tezgah batch $batch job $id, branch $br." -- \
-    gh api -X POST "$issue_api/comments" -f body="Claimed: Tezgah batch $batch job $id, branch $br." \
-    > "$claim_log" 2>&1 || fail claim "$?" "$claim_log"
+  printf 'WARN issue title unavailable; creating the PR at job completion\n' >> "$d/report.log"
 fi
 
 if [[ -n ${KOVAN_GITHUB_BROKER:-} ]]; then
@@ -412,13 +410,13 @@ print(json.dumps([
     printf '%s\n' 'open-PR lookup failed; see open-prs.log' >> "$log"
     printf '[]\n' > "$d/open-prs.json"
   fi
-elif ! python3 -I - "$repository" "$issue" > "$d/open-prs.json" 2> "$d/open-prs.log" <<'PY'
+elif ! python3 -I - "$repository" "$issue" "$draft_mode" > "$d/open-prs.json" 2> "$d/open-prs.log" <<'PY'
 import json
 import re
 import subprocess
 import sys
 
-repository, issue = sys.argv[1:]
+repository, issue, draft_mode = sys.argv[1:]
 branch_prefixes = (f"day/{issue}-", f"night/{issue}-")
 reference = re.compile(rf"\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?|refs):?\s+#{re.escape(issue)}\b", re.I)
 matches = []
@@ -432,6 +430,11 @@ while True:
         if head.startswith(branch_prefixes) or reference.search(pr["body"] or ""):
             matches.append(dict(number=pr["number"], title=pr["title"], headRefName=head,
                                 isDraft=pr.get("draft", False)))
+            if draft_mode == "1":
+                matches[-1].update(
+                    localHead=((pr.get("head") or {}).get("repo") or {}).get("full_name") == repository,
+                    baseRef=(pr.get("base") or {}).get("ref"), nodeId=pr.get("node_id"),
+                )
     if len(pulls) < 100:
         break
     page += 1
@@ -440,7 +443,74 @@ PY
 then
   printf '%s\n' 'open-PR lookup failed; see open-prs.log' >> "$log"
   printf '[]\n' > "$d/open-prs.json"
+  (( ! draft_mode )) || fail claim 1 "$d/open-prs.log"
 fi
+if (( draft_mode )); then
+  reuse=$(python3 -I - "$d/open-prs.json" "$br" "$base_branch" <<'PYTHON'
+import json
+import sys
+
+path, branch, base = sys.argv[1:]
+with open(path) as stream:
+    pulls = json.load(stream)
+if not pulls:
+    sys.exit(0)
+pr = pulls[0]
+if (len(pulls) == 1 and pr["isDraft"] and pr["localHead"] and pr["nodeId"]
+        and pr["headRefName"] == branch and pr["baseRef"] == base):
+    print(pr["number"], pr["nodeId"])
+else:
+    print("skip")
+PYTHON
+  ) || fail claim 1 "$d/open-prs.log"
+  if [[ "$reuse" == skip ]]; then
+    st "SKIP issue already has an open PR"
+    record no_change claim || st "WARN outcome record failed"
+    exit 0
+  fi
+  read -r reuse_number draft_node <<< "$reuse"
+fi
+claim=$(github issue-get claim "number=$issue" -- \
+  gh api "$issue_api" --jq '[.labels[].name]|index("in-progress")' 2>> "$claim_log") ||
+  fail claim "$?" "$claim_log"
+has_label=0
+if [[ -n "$claim" && "$claim" != null ]]; then
+  has_label=1
+fi
+if [[ "$status" == "In progress" ]] || (( has_label )); then
+  last_claim=$(github issue-comments claim-comments "number=$issue" -- \
+    gh api --paginate "$issue_api/comments?per_page=100" \
+    --jq '.[] | select(.body | startswith("Claimed: Tezgah batch")) | .body | split("\n")[0]' \
+    2>> "$claim_log" | tail -n 1) || fail claim "$?" "$claim_log"
+  if [[ "$last_claim" != "Claimed: Tezgah batch $batch job "* ]]; then
+    st "SKIP claimed by someone else"
+    record no_change claim || st "WARN outcome record failed"
+    exit 0
+  fi
+  release_claim=1
+  owns_label=$has_label
+  if (( ! draft_mode )); then
+    if [[ "$status" == "In progress" ]]; then
+      restore_status=Todo
+    elif set_issue_status "In progress"; then
+      restore_status=${status:-Todo}
+    fi
+  fi
+else
+  if (( ! draft_mode )) && set_issue_status "In progress"; then
+    restore_status=${status:-Todo}
+  else
+    github label-add json "number=$issue" labels=in-progress -- \
+      gh api -X POST "$issue_api/labels" -f 'labels[]=in-progress' > "$claim_log" 2>&1 ||
+      fail claim "$?" "$claim_log"
+    owns_label=1
+  fi
+  release_claim=1
+  github issue-comment json "number=$issue" "body=Claimed: Tezgah batch $batch job $id, branch $br." -- \
+    gh api -X POST "$issue_api/comments" -f body="Claimed: Tezgah batch $batch job $id, branch $br." \
+    > "$claim_log" 2>&1 || fail claim "$?" "$claim_log"
+fi
+
 setup_out=$(setup 2> "$setup_log") || {
   rc=$?
   # Keep the issue claimed when a job or branch already exists.
@@ -452,6 +522,7 @@ setup_out=$(setup 2> "$setup_log") || {
 {
   IFS= read -r base
   IFS= read -r chosen_br
+  IFS= read -r setup_plan || :
 } <<< "$setup_out"
 release_after_setup=$release_claim
 if [[ "$chosen_br" != "$br" ]]; then
@@ -463,6 +534,7 @@ if [[ "$chosen_br" != "$br" ]]; then
     >> "$setup_log" 2>&1 || fail setup "$?" "$setup_log"
 fi
 
+register_broker_job 2>> "$claim_log" || fail claim "$?" "$claim_log"
 if ! kovan_check_push_url -C "$checkout" 2>> "$setup_log"; then
   printf 'Expected exactly one push URL matching KOVAN_PUSH_URL or its default.\n' >> "$setup_log"
   fail setup 1 "$setup_log"
@@ -499,32 +571,51 @@ for generic_helper in "${generic_helpers[@]}" "${system_generic_helpers[@]}" "${
     fail setup 1 "$setup_log"
   fi
 done
-push_credential_args=()
-if [[ "$push_url" =~ ^(https?://)([^/?\#]+) ]]; then
-  helper_key="credential.${BASH_REMATCH[1]}${BASH_REMATCH[2]##*@}.helper"
-  # Git returns 1 when the key has no values. NUL delimiters preserve helper commands.
-  mapfile -d '' -t push_helpers < <(pgit config --global --null --get-all "$helper_key" 2>/dev/null)
-  wait "$!" || [[ $? == 1 ]] || fail setup "$?" "$setup_log"
-  # Replay every snapshot entry in order; an empty value resets the helper list.
-  push_credential_args=(-c "$helper_key=")
-  for helper in "${push_helpers[@]}"; do
-    push_credential_args+=(-c "$helper_key=$helper")
-  done
-fi
+kovan_snapshot_https_helpers "$push_url" || fail setup "$?" "$setup_log"
+push_credential_args=("${kovan_credential_args[@]}")
 
 push_refspec="HEAD:refs/heads/$br"
 objects=$(pgit -C "$wt" rev-parse --path-format=absolute --git-path objects 2>> "$setup_log") || fail setup "$?" "$setup_log"
 object_format=$(pgit -C "$wt" rev-parse --show-object-format 2>> "$setup_log") || fail setup "$?" "$setup_log"
 
 release_claim=$release_after_setup
+if (( draft_mode )); then
+  pr_log=$d/pr.log
+  if [[ -n "$reuse_number" ]]; then
+    draft_number=$reuse_number
+  else
+    if [[ -z "$setup_plan" ]]; then
+      pgit -C "$wt" commit -q --allow-empty -m "$initial_plan" >> "$setup_log" 2>&1 ||
+        fail setup "$?" "$setup_log"
+      base=$(pgit -C "$wt" rev-parse HEAD 2>> "$setup_log") || fail setup "$?" "$setup_log"
+    fi
+    push_head "$base" > "$d/push.log" 2>&1 || fail push "$?" "$d/push.log"
+    # shellcheck disable=SC2016
+    printf 'Initial plan for job `%s`.\n\nRefs #%s\n' "$id" "$issue" > "$d/draft-body.md" ||
+      fail pr 1 "$pr_log"
+    draft_url=$(gh pr create -R "$repository" --draft --base "$base_branch" --head "$br" \
+      --title "$issue_title" --body-file "$d/draft-body.md" 2>> "$pr_log") || fail pr "$?" "$pr_log"
+    draft_number=${draft_url##*/}
+  fi
+  [[ "$draft_number" =~ ^[0-9]+$ ]] || fail pr 1 "$pr_log"
+  draft_active=1
+  printf '%s\n' "$draft_number" > "$d/pr_number" || fail pr 1 "$pr_log"
+  if [[ -z "$draft_node" ]]; then
+    draft_node=$(gh api "repos/$repository/pulls/$draft_number" --jq '.node_id' 2>> "$pr_log") ||
+      fail pr "$?" "$pr_log"
+    [[ -n "$draft_node" && "$draft_node" != null ]] || fail pr 1 "$pr_log"
+  fi
+  swap_board_cards || st "WARN failed to swap Project 5 issue and PR cards (${board_swap_failed:-unknown})"
+fi
 worker_started_at=$(date -u +%FT%T.%NZ)
 start_class=
 if [[ ${KOVAN_TASK_CLASS:-} =~ ^[a-z0-9-]+$ ]]; then
   start_class=" class=$KOVAN_TASK_CLASS"
 fi
 event_time=$worker_started_at st "start author=$at:$am reviewer=$rt:$rm$start_class"
+st "fetched base=$base_branch base_sha=$base"
 
-start_worker
+start_runner "$at" "$am" "$d/author.md" "$d/author.out" 100m
 rc=0
 wait "$runner_pid" || rc=$?
 kill -KILL -- "-$runner_pid" 2>/dev/null || true
@@ -545,14 +636,21 @@ if [ -n "$changes" ]; then
   } >> "$log" 2>&1 || fail commit "$?" "$log"
 fi
 after=$(pgit -C "$wt" rev-parse --verify HEAD 2>> "$log") || fail commit "$?" "$log"
+if (( draft_mode )) && ! pgit -C "$wt" merge-base --is-ancestor "$base" "$after"; then
+  printf 'Worker replaced the initial plan commit.\n' >> "$log"
+  fail commit 1 "$log"
+fi
 n=$(pgit -C "$wt" rev-list --count "$base..$after" 2>> "$log") || fail commit "$?" "$log"
 if [ "$n" = 0 ]; then
   [ -f "$d/summary.md" ] || fail no_commit 1 "$log"
   st "DONE no-commits"
   record no_change no_commit || st "WARN outcome record failed"
+  close_draft "Job $id ended without a worker commit." || :
   report "Tezgah job \`$id\` ($at) ended without a commit. The worker summary stays in the batch directory (\`$id/summary.md\`) and is not posted here."
   exit 0
 fi
+
+if declare -F run_prereview >/dev/null; then run_prereview; else st "prereview skipped: prereview.sh missing"; fi
 
 push_log=$d/push.log
 push_head "$after" > "$push_log" 2>&1 || fail push "$?" "$push_log"
@@ -609,13 +707,19 @@ if [[ -n "$risk_owner_merge" ]]; then
   printf '\n\nRisk floor: %s (owner-merge: rule file touched; Owner merge required).\n' \
     "$risk_floor" >> "$d/pr-body.md" 2>> "$pr_log" || fail pr "$?" "$pr_log"
 fi
-url=$(github pr-create url "base=$base_branch" "head=$br" "title=$title" "body-file=$d/pr-body.md" -- \
-  gh pr create -R "$repository" --base "$base_branch" --head "$br" --title "$title" --body-file "$d/pr-body.md" 2>> "$pr_log") ||
-  fail pr "$?" "$pr_log"
-[ -n "$url" ] || fail pr 1 "$pr_log"
+if (( draft_mode )); then
+  gh api -X PATCH "repos/$repository/pulls/$draft_number" -f title="$title" -F body=@"$d/pr-body.md" \
+    >> "$pr_log" 2>&1 || fail pr "$?" "$pr_log"
+  draft_url="https://github.com/$repository/pull/$draft_number"
+else
+  url=$(github pr-create url "base=$base_branch" "head=$br" "title=$title" "body-file=$d/pr-body.md" -- \
+    gh pr create -R "$repository" --base "$base_branch" --head "$br" --title "$title" --body-file "$d/pr-body.md" 2>> "$pr_log") ||
+    fail pr "$?" "$pr_log"
+fi
+[[ -n ${draft_url:-${url:-}} ]] || fail pr 1 "$pr_log"
 # Copy the tracked issue's area labels and apply low, medium, or high risk floors.
 # Critical floors require orchestrator classification. Labeling failures only warn.
-pr_number=${url##*/}
+pr_number=${draft_number:-${url##*/}}
 if [[ ! "$pr_number" =~ ^[0-9]+$ ]]; then
   st "WARN area label copy failed"
 else
@@ -671,7 +775,14 @@ else
       >> "$d/report.log" 2>&1 || st "WARN risk floor comment failed"
   fi
 fi
-if set_issue_status "In review"; then
+if (( draft_mode )); then
+  ready_draft || fail pr "$?" "$pr_log"
+  draft_active=0
+  url=$draft_url
+  if [[ -n "$draft_item" ]]; then
+    write_board_status "In review" "$draft_item" || st "WARN failed to move PR card to In review"
+  fi
+elif set_issue_status "In review"; then
   # The status now marks the open PR, so the legacy claim label is redundant.
   # Without that status the label is the only claim marker and must stay.
   if (( owns_label )); then

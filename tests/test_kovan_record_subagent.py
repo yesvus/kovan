@@ -111,10 +111,10 @@ class KovanRecordSubagentTests(unittest.TestCase):
 
     def test_custom_repo_is_recorded(self):
         with tempfile.TemporaryDirectory() as batch:
-            done = record("--outcome", "pr", "--repo", "yesvus-labs/example", batch=batch)
+            done = record("--outcome", "pr", "--repo", "mortarbee/example", batch=batch)
             self.assertEqual(done.returncode, 0, done.stderr)
             row = json.loads(lines(batch)[0])
-        self.assertEqual(row["repo"], "yesvus-labs/example")
+        self.assertEqual(row["repo"], "mortarbee/example")
 
     def test_exit_code_matches_outcome(self):
         with tempfile.TemporaryDirectory() as batch:

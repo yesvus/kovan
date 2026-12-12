@@ -9,10 +9,10 @@ estimates. The same per-stage durations feed the ETA table tracked in #2469.
 
 - **No new credentials beyond one read-only proxy Role.** Reuse existing scrape
   targets (`kovan-metrics` on Tezgah `:9477`, native ARC pods in
-  `arc-system:8080`, `titiz` `:8790`) and the existing `gh` CLI textfile
-  collector pattern for the `yesvus` user on the control-plane node
-  (`scripts/arc/queue_exporter.py`). The only addition is the read-only `/phases`
-  proxy credential in the collection table below.
+  `arc-system:8080`, `titiz` `:8790`) and the existing Gurbet `yesvus` user
+  `gh` CLI textfile collector pattern (`scripts/arc/queue_exporter.py`). The
+  only addition is the read-only `/phases` proxy credential in the collection
+  table below.
 - **No new database, proxy, or gateway.** Reuse existing Prometheus, Grafana,
   `node_exporter` textfile collection, and on-disk Kovan batch files.
 - **Strict low cardinality.** Never label Prometheus series with `pr`, `issue`,
@@ -30,8 +30,17 @@ estimates. The same per-stage durations feed the ETA table tracked in #2469.
 | --- | --- | --- | --- |
 | `tools/kovan/metrics.py` (`kovan-metrics` sidecar, `apps/tezgah/deployment.yaml` `:9477`) | `apps/tezgah/kovan-metrics-servicemonitor.yaml`, reads `/workspace/jobs/day-*` | `kovan_job_outcomes`, `kovan_job_duration_seconds_{sum,count}`, `kovan_jobs_running`, `kovan_last_outcome_timestamp_seconds`, `kovan_metrics_read_errors` | Duration is gauge sum/count (no histogram buckets for p50/p90); `rounds.jsonl` and `events.log` queue/refusal records are not read. |
 | Native ARC (`arc-controller-native`, `arc-listeners-native`) | `cluster/observability/values.yaml` (`arc-system:8080`, `gha_.*`) | `gha_job_startup_duration_seconds_bucket`, `gha_job_execution_duration_seconds_bucket`, `gha_assigned_jobs`, `gha_max_runners`, `gha_started_jobs_total`, `gha_completed_jobs_total` | Job-level only; does not aggregate PR-level "head pushed → all required checks finished". |
-| `scripts/arc/queue_exporter.py` (`arc-github-queue.service` on the control-plane node) | `/home/yesvus/srv/observability/textfile/arc_github_queue.prom` via `node-exporter` | `arc_github_queue_jobs`, `arc_github_queue_oldest_seconds`, `arc_github_queue_wait_p95_seconds`, `arc_github_queue_wait_samples`, `arc_github_queue_sample_timestamp_seconds` | `LANES["ops"]` lists `arc-ops-smoke` and `arc-ops-node-b` but omits `arc-ops-node-a` (`cluster/auto-registrations/arc-ops-node-a.yaml`, used by `.github/workflows/secret-scanning.yml`); exports only wait p95 (no p50/p90 or job run time). |
-| Titiz (`titiz.titiz.svc.cluster.local:8790/metrics`) | `job="titiz"` in `cluster/observability/values.yaml`, reads `TITIZ_DB=/data/titiz.db` | `titiz_queue_depth`, `titiz_runs_total`, `titiz_unposted_runs`, `titiz_last_run_timestamp_seconds`, `titiz_last_posted_timestamp_seconds`, `titiz_stop_budget_required_seconds` | No per-review duration histogram (queue vs. run vs. total). |
+| `scripts/arc/queue_exporter.py` (Gurbet `arc-github-queue.service`) | `<node-exporter textfile directory>/arc_github_queue.prom` via `node-exporter` | `arc_github_queue_jobs`, `arc_github_queue_oldest_seconds`, `arc_github_queue_wait_p95_seconds`, `arc_github_queue_wait_samples`, `arc_github_queue_sample_timestamp_seconds` | `LANES["ops"]` lists `arc-ops-smoke` and `arc-ops-karga` but omits `arc-ops-gurbet` (`cluster/auto-registrations/arc-ops-gurbet.yaml`, used by `.github/workflows/secret-scanning.yml`); exports only wait p95 (no p50/p90 or job run time). |
+| Titiz (`<Titiz metrics endpoint>/metrics`) | `job="titiz"` in `cluster/observability/values.yaml`, reads `TITIZ_DB=/data/titiz.db` | `titiz_queue_depth`, `titiz_runs_total`, `titiz_unposted_runs`, `titiz_last_run_timestamp_seconds`, `titiz_last_posted_timestamp_seconds`, `titiz_stop_budget_required_seconds` | No per-review duration histogram (queue vs. run vs. total). |
+
+`kovan_jobs_running` counts only live job directories: subdirectories of `day-*`
+not yet recorded in `outcomes.jsonl` whose `status` file's last non-`WARN` line
+is non-terminal (none of `DONE`, `SKIP`, `FAIL`, `pushed`, `no-commit`, or
+`dirty-worktree`) and whose `status` file modification time is within
+`MAX_RUNNING_AGE_SECONDS` (7200 s: the 100 m `run-job.sh` timeout plus a 20 m
+margin; `run-fix.sh` defaults to 30 m). This excludes abandoned job directories
+that exited without writing a terminal line as well as finished fix rounds whose
+last line is `pushed`, `no-commit`, or `dirty-worktree`.
 
 ## Per-stage specification
 
@@ -97,7 +106,7 @@ matching the `arc_github_queue_wait_p95_seconds` pattern.
     metrics `gha_job_startup_duration_seconds_bucket`,
     `gha_job_execution_duration_seconds_bucket`, `gha_assigned_jobs`, and
     `gha_max_runners` (`arc-listeners-native`, `arc_scale_set` in
-    `{arc-ops-smoke, arc-ops-node-b, arc-ops-node-a}`), plus
+    `{arc-ops-smoke, arc-ops-karga, arc-ops-gurbet}`), plus
     `scripts/arc/queue_exporter.py` (`GET /repos/yesvus/{repo}/actions/runs`
     and `/actions/runs/{run_id}/jobs`, using job `labels`, `runner_name`,
     `created_at`, `started_at`, `completed_at`).
@@ -113,7 +122,7 @@ matching the `arc_github_queue_wait_p95_seconds` pattern.
 - **Proposed metrics:**
   - Reuse native `gha_*` and `arc_github_queue_jobs{repository,arc_scale_set}`
     for live runner queue depth and saturation.
-  - Extend `scripts/arc/queue_exporter.py` (adding `arc-ops-node-a` to
+  - Extend `scripts/arc/queue_exporter.py` (adding `arc-ops-gurbet` to
     `LANES["ops"]`):
     - `arc_github_queue_wait_seconds_quantile{repository,arc_scale_set,quantile="0.5"|"0.9"}`
     - `arc_github_job_run_seconds_quantile{repository,arc_scale_set,quantile="0.5"|"0.9"}`
@@ -121,12 +130,11 @@ matching the `arc_github_queue_wait_p95_seconds` pattern.
     - `kovan_pipeline_ci_wait_seconds_quantile{repo,component="total"|"queue"|"run",runner_label,quantile="0.5"|"0.9",window="24h"|"7d"}`
     - `kovan_pipeline_ci_wait_seconds_sum{repo,component,runner_label,window="24h"|"7d"}`
     - `kovan_pipeline_ci_wait_seconds_count{repo,component,runner_label,window="24h"|"7d"}`
-    (`runner_label` allowlist: `arc-ops-smoke`, `arc-ops-node-b`,
-    `arc-ops-node-a`, `github-hosted`, `other`).
-- **Collection:** Native ARC scrape (no credentials) and a `yesvus` user systemd
-  timer on the control-plane node that invokes `/usr/bin/gh api` and writes
-  atomically to
-  `/home/yesvus/srv/observability/textfile/` (same credential boundary as
+    (`runner_label` allowlist: `arc-ops-smoke`, `arc-ops-karga`,
+    `arc-ops-gurbet`, `github-hosted`, `other`).
+- **Collection:** Native ARC scrape (no credentials) + Gurbet `yesvus` user
+  systemd timer invoking `/usr/bin/gh api` and writing atomically to
+  `<node-exporter textfile directory>/` (same credential boundary as
   `arc-github-queue.service`).
 
 ### 4. Titiz review (head pushed → Titiz review on that head)
@@ -139,7 +147,7 @@ matching the `arc_github_queue_wait_p95_seconds` pattern.
     `submitted_at`) minus `head_pushed_at`.
   - In-service queue vs. LLM run split (from Titiz run ledger): Titiz reads
     `TITIZ_DB=/data/titiz.db` (`cluster/titiz/deployment.yaml`) and exposes
-    Prometheus metrics on `titiz.titiz.svc.cluster.local:8790/metrics`
+    Prometheus metrics on `<Titiz metrics endpoint>/metrics`
     (`job="titiz"`).
 - **Proposed metrics:**
   - From GitHub PR-lifecycle textfile collector:
@@ -150,8 +158,8 @@ matching the `arc_github_queue_wait_p95_seconds` pattern.
     config change required):
     - `titiz_review_duration_seconds` (`histogram`; labels: `repo`,
       `phase="queue"|"run"|"total"`, `outcome`)
-- **Collection:** `gh api` textfile timer on the control-plane node (immediate) and
-  the existing in-cluster `job="titiz"` scrape. No new credentials.
+- **Collection:** Gurbet `gh api` textfile timer (immediate) and existing
+  in-cluster `job="titiz"` scrape. No new credentials.
 
 ### 5. Orchestrator review (Titiz done → merge or fix dispatch)
 
@@ -172,7 +180,7 @@ matching the `arc_github_queue_wait_p95_seconds` pattern.
   - `kovan_pipeline_orchestrator_review_seconds_quantile{repo,outcome="merged"|"fix_dispatched"|"owner_assigned",quantile="0.5"|"0.9",window="24h"|"7d"}`
   - `kovan_pipeline_orchestrator_review_seconds_sum{repo,outcome,window="24h"|"7d"}`
   - `kovan_pipeline_orchestrator_review_seconds_count{repo,outcome,window="24h"|"7d"}`
-- **Collection:** `gh api` textfile timer on the control-plane node. No new credentials.
+- **Collection:** Gurbet `gh api` textfile timer. No new credentials.
 
 ### 6. Fix rounds (count and duration)
 
@@ -187,9 +195,13 @@ matching the `arc_github_queue_wait_p95_seconds` pattern.
     outcome `fail` to the metric label value `failed`; `pushed` and `no_commit`
     map unchanged.
   - `kovan_pipeline_fix_rounds_per_pr` (`histogram`; buckets:
-    `0, 1, 2, 3, 5, 10, +Inf`; labels: `repo`). The PR set comes from
-    `outcomes.jsonl` (one record per finished job with a `pr`), and every such
-    PR with no `rounds.jsonl` row observes `0`.
+    `0, 1, 2, 3, 5, 10, +Inf`; labels: `repo`, `runner`, `model`). The PR set
+    and its `(runner, model)` labels come from the first `outcomes.jsonl`
+    record for each `(repo, pr)` (the job that opened the PR, not fix-round
+    jobs; empty `runner` or `model` values become `unknown`, bounded by
+    `MAX_LABEL_LENGTH`), and every such PR with no `rounds.jsonl` row observes
+    `0`. Mean fix rounds per PR by executor model is
+    `sum by (runner, model) (kovan_pipeline_fix_rounds_per_pr_sum) / sum by (runner, model) (kovan_pipeline_fix_rounds_per_pr_count)`.
   - `kovan_pipeline_fix_rounds_total` (`counter`; labels: `repo`, `runner`,
     `model`, `outcome`)
 - **Collection:** Local read of `/workspace/jobs/day-*/rounds.jsonl` and
@@ -240,8 +252,8 @@ matching the `arc_github_queue_wait_p95_seconds` pattern.
       through it. A null `pr` therefore means no PR exists yet, and the
       collector skips that record and picks it up on a later scrape once `pr`
       resolves. The document carries no secrets and no log text.
-    - The collector `scripts/kovan/pipeline_github_exporter.py` on the control-plane
-      node fetches it through the Kubernetes API service proxy
+    - The Gurbet collector `scripts/kovan/pipeline_github_exporter.py` fetches
+      it through the Kubernetes API service proxy
       (`kubectl get --raw /api/v1/namespaces/tezgah/services/kovan-metrics:metrics/proxy/phases`),
       joins it in memory with the GitHub timeline phases, and exports only the
       aggregate gauges. No PR id leaves the collector. The read-only credential
@@ -266,8 +278,8 @@ matching the `arc_github_queue_wait_p95_seconds` pattern.
   - `kovan_pipeline_remaining_seconds_quantile{repo,stage,quantile="0.5"|"0.9",window="7d"}`
     (`gauge` — for each completed PR and each stage, the remaining duration from
     entering that stage to merge)
-- **Collection:** `gh api` textfile timer on the control-plane node, plus the
-  read-only `/phases` proxy fetch in the collection table. Collector freshness is
+- **Collection:** Gurbet `gh api` textfile timer, plus the read-only `/phases`
+  proxy fetch listed in the collection table. Collector freshness is
   exposed via `kovan_pipeline_github_sample_timestamp_seconds{repo}` and
   `kovan_pipeline_github_collector_duration_seconds`.
 
@@ -289,7 +301,7 @@ linked from `kovan.json`) renders:
 2. **Stage latency table and trend (24h / 7d):** p50 and p90 per `stage`.
 3. **CI split and runner queue depth:** `arc_github_queue_jobs`,
    `gha_assigned_jobs` vs. `gha_max_runners`, and queue vs. run quantiles for
-   `arc-ops-smoke`, `arc-ops-node-b`, and `arc-ops-node-a`.
+   `arc-ops-smoke`, `arc-ops-karga`, and `arc-ops-gurbet`.
 4. **Fix rounds and Owner backlog:** `kovan_pipeline_fix_rounds_per_pr` and
    `kovan_pipeline_owner_wait_{open_prs,oldest_seconds}`.
 5. **Collector health:** `up{job=~"kovan-metrics|titiz"}` and sample ages for
@@ -315,12 +327,12 @@ tail far rarer than 10 %, so the sum overstates the real end-to-end p90.
 | `tools/kovan/metrics.py` | Tezgah `kovan-metrics` sidecar (`:9477`) | None (read-only mount of `/workspace/jobs`) | Existing `apps/tezgah/kovan-metrics-servicemonitor.yaml` |
 | Native ARC listeners | `arc-system` pods (`:8080`) | None (in-cluster pod scrape) | Existing `arc-listeners-native` in `cluster/observability/values.yaml` |
 | Titiz `/metrics` | `titiz` pod (`:8790`) | None (reads local `/data/titiz.db`) | Existing `job="titiz"` in `cluster/observability/values.yaml` |
-| `scripts/arc/queue_exporter.py` + `scripts/kovan/pipeline_github_exporter.py` (GitHub phases) | `yesvus` systemd user timers on the control-plane node (5m cadence) | Existing authenticated `/usr/bin/gh` CLI | Existing `node-exporter` textfile directory `/home/yesvus/srv/observability/textfile/` |
-| `scripts/kovan/pipeline_github_exporter.py` (`/phases` fetch) | `yesvus` systemd user timer on the control-plane node (`kubectl get --raw .../proxy/phases`) | Read-only kubeconfig for a dedicated collector ServiceAccount (see below) | Kubernetes API service proxy, no Prometheus scrape target |
+| `scripts/arc/queue_exporter.py` + `scripts/kovan/pipeline_github_exporter.py` (GitHub phases) | Gurbet `yesvus` systemd user timers (5m cadence) | Existing authenticated `/usr/bin/gh` CLI | Existing `node-exporter` textfile directory `<node-exporter textfile directory>/` |
+| `scripts/kovan/pipeline_github_exporter.py` (`/phases` fetch) | Gurbet `yesvus` systemd user timer (`kubectl get --raw .../proxy/phases`) | Read-only kubeconfig for a dedicated collector ServiceAccount (see below) | Kubernetes API service proxy, no Prometheus scrape target |
 
 The `/phases` fetch cannot use the in-cluster scrape and needs its own
-credential, because the timer on the control-plane node runs outside the cluster.
-The minimal RBAC is a namespaced `Role` in `tezgah` with `verbs: ["get"]` on
+credential, because the Gurbet timer runs outside the cluster. The minimal RBAC
+is a namespaced `Role` in `tezgah` with `verbs: ["get"]` on
 `resources: ["services/proxy"]` and `resourceNames: ["kovan-metrics:metrics"]`
 limited to the `kovan-metrics` Service and its `metrics` port, the name form
 the API server authorizes for the proxy path. A `RoleBinding` in `tezgah` binds
@@ -354,7 +366,7 @@ live).
    Slice 1a delivers executor and fix-round duration distributions, rounds per PR, and fix-round totals as retained-batch gauges.
 2. **Slice 2 — ARC queue exporter update and GitHub PR-lifecycle textfile
    collector (`yesvus/ops`, `scripts/arc/` + `scripts/kovan/`):**
-   Add `arc-ops-node-a`, p50/p90 wait, and job run duration to
+   Add `arc-ops-gurbet`, p50/p90 wait, and job run duration to
    `scripts/arc/queue_exporter.py`. Add
    `scripts/kovan/pipeline_github_exporter.py` (with unit tests) to collect CI
    wait (total/queue/run), Titiz review, Orchestrator review, and Owner wait

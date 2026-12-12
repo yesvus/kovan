@@ -52,50 +52,88 @@ else
 fi
 runner_dir=$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" 2>/dev/null && pwd) ||
   refuse 'runner directory unavailable'
-# shellcheck source=tools/kovan/repository.sh
-source "$runner_dir/repository.sh" || refuse 'repository helper unavailable'
-repository=${repository:-$kovan_default_repo}
-kovan_select_repo "$repository" || refuse 'repository is not allow-listed'
 [[ $id =~ ^[a-z0-9][a-z0-9-]{0,30}$ && $id != nogh ]] || refuse 'invalid job id'
 [[ $2 =~ ^[1-9][0-9]*$ ]] || refuse 'invalid issue number'
 accept_timeout=${KOVAN_ACCEPT_TIMEOUT_SECONDS:-10}
 [[ $accept_timeout =~ ^(0|[1-9][0-9]{0,8})$ ]] || refuse 'invalid acceptance timeout'
 
+reviewer_runner=opencode
+reviewer_model=opencode-go/deepseek-v4.1-flash
+if [[ -n ${KOVAN_PREREVIEW:-} ]]; then
+  if [[ $KOVAN_PREREVIEW == none ]]; then
+    reviewer_runner=none
+    reviewer_model=none
+  else
+    extra_reviewer=
+    read -r reviewer_runner reviewer_model extra_reviewer <<< "$KOVAN_PREREVIEW"
+    [[ -n $reviewer_runner && -n $reviewer_model && -z $extra_reviewer ]] ||
+      refuse 'invalid KOVAN_PREREVIEW (expected none or "<runner> <model>")'
+  fi
+fi
+
 batch=$(CDPATH= cd -- "${KOVAN_BATCH_DIR:-.}" 2>/dev/null && pwd) || refuse 'batch directory unavailable'
 job=$batch/$id
 [[ ! -e $job && ! -L $job ]] || refuse 'job directory already exists'
+
+# Keep this list to the files every job reads. Accounting helpers stay
+# optional: run-job.sh tolerates their absence and records usage as null.
+runner=$runner_dir/run-job.sh
+required_files=(
+  "$runner" "$runner_dir"/{repository.sh,board.sh,accounting.sh}
+  "$batch"/{author.md,review.md}
+)
+if [[ -n ${KOVAN_GITHUB_BROKER:-} ]]; then
+  required_files+=("$runner_dir"/{kgh,github_broker.py})
+fi
+if (( use_class )); then
+  required_files+=("$runner_dir"/routing.py)
+fi
+missing=
+for file in "${required_files[@]}"; do
+  if [[ ! -f $file || ! -r $file ||
+        ( ( $file == "$runner" || $file == "$runner_dir/kgh" ) && ! -x $file ) ]]; then
+    missing+=${missing:+, }${file##*/}
+  fi
+done
+[[ -z $missing ]] || refuse "missing batch files: $missing" >&2
+
+# shellcheck source=tools/kovan/repository.sh
+source "$runner_dir/repository.sh" || refuse 'repository helper unavailable'
+repository=${repository:-$kovan_default_repo}
+kovan_select_repo "$repository" || refuse 'repository is not allow-listed'
 # Keep the checkout checks ahead of GitHub access. The runner rechecks before claiming.
 pgit() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
 kovan_check_push_url -C "$checkout" 2>/dev/null || refuse 'checkout missing or push URL mismatch'
 kovan_check_fetch_url -C "$checkout" 2>/dev/null || refuse 'origin fetch URL mismatch'
 if [[ -n ${KOVAN_GITHUB_BROKER:-} ]]; then
-  needs_triage=$("$runner_dir/kgh" "$repository" issue-get needs-triage "number=$2") ||
-    refuse 'issue labels unavailable'
+  # The broker cannot read Project 5, so it cannot see Triage status: refuse instead of guessing.
+  refuse 'issue status unavailable in broker mode'
 else
-  needs_triage=$(timeout 60 gh api "repos/$repository/issues/$2" --jq '
-    if (.labels | type) == "array" and all(.labels[]; (.name | type) == "string")
-    then any(.labels[]; .name == "needs-triage")
-    else error("invalid issue labels")
-    end') || refuse 'issue labels unavailable'
+  # shellcheck source=tools/kovan/board.sh
+  # shellcheck disable=SC1091
+  source "$runner_dir/board.sh" || refuse 'board helper unavailable'
+  board_row=$(issue=$2 read_board_status) || refuse 'issue status unavailable'
+  status=
+  if [[ -n $board_row ]]; then
+    # The helper returns one pipe-delimited row, or no output for an issue off the board.
+    board_row_pattern='^(OPEN|CLOSED)\|[^|[:space:]]+\|[^|[:space:]]+\|[^|[:space:]]+\|[^|]*\|([^|=]+=[^|[:space:]]+)(\|[^|=]+=[^|[:space:]]+)*$'
+    [[ $board_row != *$'\n'* && $board_row =~ $board_row_pattern ]] ||
+      refuse 'issue status unavailable'
+    IFS='|' read -r _ _ _ _ status _ <<< "$board_row"
+  fi
 fi
-case $needs_triage in
-  true)
-    printf '%s %s #%s SKIP needs-triage\n' "$(date -u +%FT%TZ)" "$id" "$2" >> "$batch/events.log" ||
-      refuse 'could not write skip event'
-    printf 'skipped %s: needs-triage\n' "$id"
-    exit 0
-    ;;
-  false) ;;
-  *) refuse 'issue labels unavailable' ;;
-esac
+if [[ $status == Triage ]]; then
+  printf '%s %s #%s SKIP triage\n' "$(date -u +%FT%TZ)" "$id" "$2" >> "$batch/events.log" ||
+    refuse 'could not write skip event'
+  printf 'skipped %s: triage\n' "$id"
+  exit 0
+fi
 if (( use_class )); then
-  routing_script=$runner_dir/routing.py
-  [[ -f $routing_script ]] || refuse 'routing.py is unavailable'
   # Keep stderr out of the parsed routing line and report its last message.
   route_log=$(mktemp "${TMPDIR:-/tmp}/kovan-routing.XXXXXX") ||
     refuse 'could not capture routing errors'
   trap 'rm -f -- "$route_log"' EXIT
-  route_out=$(python3 -I "$routing_script" "$task_class" 2>"$route_log")
+  route_out=$(python3 -I "$runner_dir/routing.py" "$task_class" 2>"$route_log")
   route_status=$?
   if (( route_status )); then
     route_err=
@@ -133,14 +171,17 @@ cat 2>/dev/null > "$job/scope.md" || discard_scope 'could not write scope'
 [[ -s $job/scope.md ]] || discard_scope 'scope is empty'
 
 printf '%s\n' "$repository" > "$job/repo" || discard_scope 'could not write repository'
-runner=$runner_dir/run-job.sh
-[[ -f $runner && -x $runner ]] || discard_scope 'run-job.sh is unavailable'
 command -v setsid >/dev/null && command -v nohup >/dev/null ||
   discard_scope 'setsid or nohup is unavailable'
 sweep=$runner_dir/sweep-tmp.sh
 if [[ -x $sweep ]]; then
   KOVAN_BATCH_DIR="$batch" "$sweep" < /dev/null ||
     printf 'dispatch: sweep-tmp.sh failed\n' >&2
+fi
+sweep_wt=$runner_dir/sweep-worktrees.sh
+if [[ -x $sweep_wt ]]; then
+  KOVAN_BATCH_DIR="$batch" "$sweep_wt" < /dev/null ||
+    printf 'dispatch: sweep-worktrees.sh failed\n' >&2
 fi
 if (( ! use_class )); then
   override_reason=${KOVAN_OVERRIDE_REASON:-}
@@ -173,9 +214,9 @@ fi
 # Open the log in the dispatching shell so a redirection failure is reported.
 {
   if (( have_suffix )); then
-    KOVAN_BATCH_DIR="$batch" KOVAN_TASK_CLASS="$task_class" setsid nohup "$runner" "$1" "$2" "$author_runner" "$author_model" none none "$suffix" "${base_args[@]}" &
+    KOVAN_BATCH_DIR="$batch" KOVAN_TASK_CLASS="$task_class" setsid nohup "$runner" "$1" "$2" "$author_runner" "$author_model" "$reviewer_runner" "$reviewer_model" "$suffix" "${base_args[@]}" &
   else
-    KOVAN_BATCH_DIR="$batch" KOVAN_TASK_CLASS="$task_class" setsid nohup "$runner" "$1" "$2" "$author_runner" "$author_model" none none "${base_args[@]}" &
+    KOVAN_BATCH_DIR="$batch" KOVAN_TASK_CLASS="$task_class" setsid nohup "$runner" "$1" "$2" "$author_runner" "$author_model" "$reviewer_runner" "$reviewer_model" "${base_args[@]}" &
   fi
 } 2>/dev/null > "$job/nohup" 2>&1 < /dev/null || discard_scope 'could not open job log'
 
