@@ -121,3 +121,4 @@ changes in ops before cutover, re-sync the copied paths and update this file.
   secret names and in-cluster metrics endpoint. Live deployment configuration
   is maintained outside this repository.
 - Only the Routing section of `docs/agents/roster.md` was synced.
+- Real host names replaced with role descriptions.

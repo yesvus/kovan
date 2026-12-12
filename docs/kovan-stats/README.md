@@ -22,7 +22,7 @@ makes no network calls.
 format (labels `window`, `shift`, `runner`, `model`, `outcome`, `phase`; no PR,
 issue, or job ID labels) suitable for the host `node_exporter` textfile
 collector (for example `<node-exporter textfile directory>/kovan_window.prom`
-on Karga).
+on a worker node).
 
 The companion Grafana dashboard lives at
 `cluster/observability/grafana-dashboards/dashboards/kovan-lead-time.json`

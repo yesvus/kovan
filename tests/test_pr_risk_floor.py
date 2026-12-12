@@ -78,7 +78,7 @@ class PrRiskFloorUnitTest(unittest.TestCase):
             "apps/anki/deployment.yaml",
             "apps/dev-workspace-lab/deployment.yaml",
             "infra/terraform/cloudflare/main.tf",
-            "hosts/gurbet/systemd.service",
+            "hosts/example-host/systemd.service",
             "scripts/ci/pr_risk_floor.py",
             "tools/kovan/run-job.sh",
         )

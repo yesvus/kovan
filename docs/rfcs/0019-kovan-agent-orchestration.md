@@ -68,8 +68,8 @@ cost accounting remain under Agent Economics.
 | [Agent runtime charter](https://github.com/yesvus/ops/blob/0992c91a44065fff0cd2d0502f8a92cbbc484fe3/docs/leads/agent-runtime.md) and [historical triage](https://github.com/yesvus/ops/blob/0992c91a44065fff0cd2d0502f8a92cbbc484fe3/docs/leads/history/triage-2026-11-16.md) | Unchanged. Preserve history and leave old role contracts and bootstrap entrypoints retired. |
 | [Hatchet ACP experiment](../../experiments/hatchet/ACP_CONTRACT.md) | Unchanged. The pilot remains an experiment outside Kovan. |
 | [ARC pilot](../../cluster/arc-pilot/README.md), [repository retirement](../../cluster/arc-pilot/repositories/README.md) and [runner scaffolding](../ci/runner-scaffolding.md) | Unchanged. Archived repositories, retired runner lanes and old bootstrap instructions remain historical. |
-| [Argo CD projects](../../cluster/projects/README.md) and [agent access](../../hosts/gurbet/k3s/agent-access/README.md) | Unchanged. Threat-model references grant no new access. |
-| [Resource budget](../../hosts/jelly/RESOURCE_BUDGET.md) and [inventory](../../inventory.md) | Unchanged as historical infrastructure records. Archived runner capacity and an old sync observation do not establish current orchestration. |
+| [Argo CD projects](../../cluster/projects/README.md) and agent access on the control-plane host | Unchanged. Threat-model references grant no new access. |
+| The phone node resource budget and [inventory](../../inventory.md) | Unchanged as historical infrastructure records. Archived runner capacity and an old sync observation do not establish current orchestration. |
 | [GitHub App issuer plan](../../plans/github-app-issuer/README.md) | Unchanged. Executors still have no GitHub identity. |
 | [Optio retirement](../../runbooks/optio.md) | Narrows the referenced Kovan direction to the Ops components above. Optio remains retired. |
 | [ARC queue exporter test](../../scripts/arc/test_queue_exporter.py) and [Argo registration ledger](../../scripts/argocd-registration-identities.json) | Unchanged. Keep the retired lane excluded and preserve its recorded registration identity. |
