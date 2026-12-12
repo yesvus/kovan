@@ -78,8 +78,8 @@ cost accounting remain under Agent Economics.
 
 ### 4. Dashboard
 
-Use one Grafana dashboard for Kovan. Later expose it at `kovan.int.yesvus.com`
-using the existing private ingress and SSO pattern. Use Grafana for the UI.
+Use one Grafana dashboard for Kovan. Later expose it at an internal dashboard
+URL using the existing private ingress and SSO pattern. Use Grafana for the UI.
 
 - Quota utilization by provider and window, with a reset calendar note.
 - Jobs by runner and model.

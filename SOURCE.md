@@ -124,3 +124,4 @@ changes in ops before cutover, re-sync the copied paths and update this file.
 - Real host names replaced with role descriptions.
 - `decisions/` and `docs/` are a partial sync; links to decisions or docs that are not copied point into the private ops repository.
 - Runner placeholders: `arc-ops-<worker-host>` and `arc-ops-<control-plane-host>`.
+- Internal hostnames replaced with descriptions.
