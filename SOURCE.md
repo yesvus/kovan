@@ -122,3 +122,5 @@ changes in ops before cutover, re-sync the copied paths and update this file.
   is maintained outside this repository.
 - Only the Routing section of `docs/agents/roster.md` was synced.
 - Real host names replaced with role descriptions.
+- `decisions/` and `docs/` are a partial sync; links to decisions or docs that are not copied point into the private ops repository.
+- Runner placeholders: `arc-ops-<worker-host>` and `arc-ops-<control-plane-host>`.

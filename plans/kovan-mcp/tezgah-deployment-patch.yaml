@@ -1,6 +1,6 @@
 # Inert Kustomize strategic-merge patch for apps/tezgah/deployment.yaml.
 # Not referenced by apps/tezgah/kustomization.yaml or any Argo Application.
-# Activation is risk:critical; see plans/kovan-mcp/README.md.
+# Activation is risk:critical; see the private ops repository.
 apiVersion: apps/v1
 kind: Deployment
 metadata:

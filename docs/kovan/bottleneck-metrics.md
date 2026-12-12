@@ -30,7 +30,7 @@ estimates. The same per-stage durations feed the ETA table tracked in #2469.
 | --- | --- | --- | --- |
 | `tools/kovan/metrics.py` (`kovan-metrics` sidecar, `apps/tezgah/deployment.yaml` `:9477`) | `apps/tezgah/kovan-metrics-servicemonitor.yaml`, reads `/workspace/jobs/day-*` | `kovan_job_outcomes`, `kovan_job_duration_seconds_{sum,count}`, `kovan_jobs_running`, `kovan_last_outcome_timestamp_seconds`, `kovan_metrics_read_errors` | Duration is gauge sum/count (no histogram buckets for p50/p90); `rounds.jsonl` and `events.log` queue/refusal records are not read. |
 | Native ARC (`arc-controller-native`, `arc-listeners-native`) | `cluster/observability/values.yaml` (`arc-system:8080`, `gha_.*`) | `gha_job_startup_duration_seconds_bucket`, `gha_job_execution_duration_seconds_bucket`, `gha_assigned_jobs`, `gha_max_runners`, `gha_started_jobs_total`, `gha_completed_jobs_total` | Job-level only; does not aggregate PR-level "head pushed → all required checks finished". |
-| `scripts/arc/queue_exporter.py` (`arc-github-queue.service` on the control-plane host) | `<node-exporter textfile directory>/arc_github_queue.prom` via `node-exporter` | `arc_github_queue_jobs`, `arc_github_queue_oldest_seconds`, `arc_github_queue_wait_p95_seconds`, `arc_github_queue_wait_samples`, `arc_github_queue_sample_timestamp_seconds` | `LANES["ops"]` lists `arc-ops-smoke` and `arc-ops-<host>` (a worker node) but omits the control-plane host's `arc-ops-<host>` (`cluster/auto-registrations/arc-ops-<host>.yaml`, used by `.github/workflows/secret-scanning.yml`); exports only wait p95 (no p50/p90 or job run time). |
+| `scripts/arc/queue_exporter.py` (`arc-github-queue.service` on the control-plane host) | `<node-exporter textfile directory>/arc_github_queue.prom` via `node-exporter` | `arc_github_queue_jobs`, `arc_github_queue_oldest_seconds`, `arc_github_queue_wait_p95_seconds`, `arc_github_queue_wait_samples`, `arc_github_queue_sample_timestamp_seconds` | `LANES["ops"]` lists `arc-ops-smoke` and `arc-ops-<worker-host>` (a worker node) but omits the control-plane host's `arc-ops-<control-plane-host>` (`cluster/auto-registrations/arc-ops-<control-plane-host>.yaml`, used by `.github/workflows/secret-scanning.yml`); exports only wait p95 (no p50/p90 or job run time). |
 | Titiz (`<Titiz metrics endpoint>/metrics`) | `job="titiz"` in `cluster/observability/values.yaml`, reads `TITIZ_DB=/data/titiz.db` | `titiz_queue_depth`, `titiz_runs_total`, `titiz_unposted_runs`, `titiz_last_run_timestamp_seconds`, `titiz_last_posted_timestamp_seconds`, `titiz_stop_budget_required_seconds` | No per-review duration histogram (queue vs. run vs. total). |
 
 `kovan_jobs_running` counts only live job directories: subdirectories of `day-*`
@@ -106,7 +106,7 @@ matching the `arc_github_queue_wait_p95_seconds` pattern.
     metrics `gha_job_startup_duration_seconds_bucket`,
     `gha_job_execution_duration_seconds_bucket`, `gha_assigned_jobs`, and
     `gha_max_runners` (`arc-listeners-native`, `arc_scale_set` in
-    `{arc-ops-smoke, arc-ops-<host>, ...}`), plus
+    `{arc-ops-smoke, arc-ops-<worker-host>, arc-ops-<control-plane-host>}`), plus
     `scripts/arc/queue_exporter.py` (`GET /repos/yesvus/{repo}/actions/runs`
     and `/actions/runs/{run_id}/jobs`, using job `labels`, `runner_name`,
     `created_at`, `started_at`, `completed_at`).
@@ -122,7 +122,7 @@ matching the `arc_github_queue_wait_p95_seconds` pattern.
 - **Proposed metrics:**
   - Reuse native `gha_*` and `arc_github_queue_jobs{repository,arc_scale_set}`
     for live runner queue depth and saturation.
-  - Extend `scripts/arc/queue_exporter.py` (adding `arc-ops-<host>` for the
+  - Extend `scripts/arc/queue_exporter.py` (adding `arc-ops-<control-plane-host>` for the
     control-plane host to `LANES["ops"]`):
     - `arc_github_queue_wait_seconds_quantile{repository,arc_scale_set,quantile="0.5"|"0.9"}`
     - `arc_github_job_run_seconds_quantile{repository,arc_scale_set,quantile="0.5"|"0.9"}`
@@ -130,7 +130,7 @@ matching the `arc_github_queue_wait_p95_seconds` pattern.
     - `kovan_pipeline_ci_wait_seconds_quantile{repo,component="total"|"queue"|"run",runner_label,quantile="0.5"|"0.9",window="24h"|"7d"}`
     - `kovan_pipeline_ci_wait_seconds_sum{repo,component,runner_label,window="24h"|"7d"}`
     - `kovan_pipeline_ci_wait_seconds_count{repo,component,runner_label,window="24h"|"7d"}`
-    (`runner_label` allowlist: `arc-ops-smoke`, `arc-ops-<host>`,
+    (`runner_label` allowlist: `arc-ops-smoke`, `arc-ops-<worker-host>`, `arc-ops-<control-plane-host>`,
     `github-hosted`, `other`).
 - **Collection:** Native ARC scrape (no credentials) + the control-plane host
   user systemd timer invoking `/usr/bin/gh api` and writing atomically to
@@ -303,7 +303,7 @@ linked from `kovan.json`) renders:
 2. **Stage latency table and trend (24h / 7d):** p50 and p90 per `stage`.
 3. **CI split and runner queue depth:** `arc_github_queue_jobs`,
    `gha_assigned_jobs` vs. `gha_max_runners`, and queue vs. run quantiles for
-   `arc-ops-smoke` and `arc-ops-<host>` runners.
+   `arc-ops-smoke`, `arc-ops-<worker-host>` and `arc-ops-<control-plane-host>` runners.
 4. **Fix rounds and Owner backlog:** `kovan_pipeline_fix_rounds_per_pr` and
    `kovan_pipeline_owner_wait_{open_prs,oldest_seconds}`.
 5. **Collector health:** `up{job=~"kovan-metrics|titiz"}` and sample ages for
@@ -369,7 +369,7 @@ live).
    Slice 1a delivers executor and fix-round duration distributions, rounds per PR, and fix-round totals as retained-batch gauges.
 2. **Slice 2 — ARC queue exporter update and GitHub PR-lifecycle textfile
    collector (`yesvus/ops`, `scripts/arc/` + `scripts/kovan/`):**
-   Add `arc-ops-<host>` (the control-plane host runner), p50/p90 wait, and job
+   Add `arc-ops-<control-plane-host>` (the control-plane host runner), p50/p90 wait, and job
    run duration to `scripts/arc/queue_exporter.py`. Add
    `scripts/kovan/pipeline_github_exporter.py` (with unit tests) to collect CI
    wait (total/queue/run), Titiz review, Orchestrator review, and Owner wait

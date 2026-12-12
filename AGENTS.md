@@ -12,3 +12,8 @@ IP addresses, in-cluster DNS names, account identifiers, emails, and tokens.
 
 `SOURCE.md` records the ops sync point and local divergences. Update it when
 syncing from ops. Live deployment configuration lives outside this repository.
+
+Documents synced from yesvus/ops may cite sections of the private ops AGENTS.md
+(for example 'Binding documents' or 'Platform v1 priority') and files under
+`apps/` or `cluster/`. Those live in the private repository and are intentionally
+not copied here.
