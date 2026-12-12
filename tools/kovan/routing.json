@@ -14,6 +14,7 @@
     "sol": {"runner": "codex", "model": "gpt-6.2-sol"},
     "hydrogen": {"runner": "agy", "model": "gemini-4-hydrogen-high"},
     "neon": {"runner": "agy", "model": "gemini-4-neon-medium"},
+    "neon-high": {"runner": "agy", "model": "gemini-4-neon-high"},
     "haiku": {"runner": "claude-code", "model": "Haiku subagent"},
     "sonnet": {"runner": "claude-code", "model": "Sonnet subagent"},
     "opus": {"runner": "claude-code", "model": "Opus subagent"},
@@ -21,8 +22,9 @@
     "titiz": {"runner": "titiz", "model": "Titiz"}
   },
   "tasks": {
-    "exact-spec": {"dispatchable": true, "executors": ["deepseek"], "fallback": "mimo", "escalation": ["luna", "sol"]},
-    "small-review-fix": {"dispatchable": true, "executors": ["deepseek"], "fallback": "haiku", "escalation": ["sonnet"]},
+    "exact-spec": {"dispatchable": true, "executors": ["hydrogen"], "fallback": "deepseek", "escalation": ["luna", "sol"]},
+    "small-review-fix": {"dispatchable": true, "executors": ["hydrogen"], "fallback": "deepseek", "escalation": ["sonnet"]},
+    "page-design": {"dispatchable": true, "executors": ["hydrogen"], "fallback": "neon", "escalation": ["neon-high"]},
     "bulk-mechanical": {"dispatchable": false, "executors": ["haiku"], "fallback": "deepseek", "escalation": []},
     "mechanical-multi-file": {"dispatchable": true, "executors": ["luna", "haiku"], "fallback": "deepseek", "escalation": ["sol"]},
     "web-research": {"dispatchable": false, "executors": ["sonnet"], "fallback": null, "escalation": []},

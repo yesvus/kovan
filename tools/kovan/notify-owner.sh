@@ -37,7 +37,7 @@ if (( $# == 4 )) && [[ $url != https://github.com/yesvus/* || $url =~ [[:space:]
 fi
 
 if ! $dry_run && [[ -z ${ALERTMANAGER_URL:-} ]]; then
-    echo "ALERTMANAGER_URL is required to send a notification" >&2
+    echo "notify-owner: ALERTMANAGER_URL is required" >&2
     exit 2
 fi
 

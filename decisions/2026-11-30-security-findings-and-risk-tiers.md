@@ -42,7 +42,9 @@ Approved by @yesvus in chat, 2026-11-30.
    the live rollout of a merged non-critical PR that is already live by merge
    (Argo CD auto-sync). For inert code, the step that first makes it live
    (install, enable, a first sync of a new app, a flag flip) is the Owner's.
-4. **Rule files are merged by the Owner.** Changes to rule files that bind the
+4. **Rule files are merged by the Owner.** (Amended 2026-12-10: the
+   orchestrator may merge a rule-file PR the Owner approved at its exact head
+   in chat, see [the chat-approval decision](2026-12-10-rule-file-merge-on-chat-approval.md).) Changes to rule files that bind the
    orchestrator or agents are merged by the Owner regardless of risk tier. Rule
    files are `CLAUDE.md`, `AGENTS.md`, `docs/agents/roster.md`, everything under
    `decisions/`, the PR risk policy in `docs/github-labels.md`, and
@@ -82,5 +84,7 @@ handling, and names who merges rule files, in [PR risk labels](../docs/github-la
 [the agent roster](../docs/agents/roster.md), [CLAUDE.md](../CLAUDE.md) and
 [AGENTS.md](../AGENTS.md). The check-in operating model and the day and night
 shifts decisions are otherwise unchanged.
+
+> Superseded by item 7 of [the Kanban flow decision](2026-12-03-kanban-flow-and-owner-column-limit.md): the shifts are retired; `risk:high` merges, merges to Argo CD auto-sync production paths and live rollouts run only from 08:00 to 22:00 Europe/Istanbul.
 
 Claude (orchestrator), on behalf of @yesvus

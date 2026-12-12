@@ -14,6 +14,7 @@ from pathlib import Path
 import stat
 import sys
 import threading
+import time
 from urllib.parse import urlsplit
 
 DEFAULT_JOBS_ROOT = "/workspace/jobs"
@@ -26,7 +27,17 @@ MAX_FILE_BYTES = 8 * 1024 * 1024
 MAX_TOTAL_BYTES = 64 * 1024 * 1024
 # A single scrape examines at most this many directory entries.
 MAX_ENTRIES = 20000
-TERMINAL_STATUS_MARKERS = (" DONE ", " SKIP ", " FAIL ")
+# run-job.sh times out after 100m (run-fix.sh defaults to 30m); a non-terminal
+# status file older than 2h (100m + 20m margin) is treated as abandoned.
+MAX_RUNNING_AGE_SECONDS = 7200
+TERMINAL_STATUS_MARKERS = (
+    " DONE ",
+    " SKIP ",
+    " FAIL ",
+    " pushed ",
+    " no-commit ",
+    " dirty-worktree ",
+)
 OUTCOME_LABEL_FIELDS = ("runner", "model", "outcome", "stage")
 PROMETHEUS_CONTENT_TYPE = "text/plain; version=0.0.4; charset=utf-8"
 
@@ -64,8 +75,15 @@ def _parse_timestamp(value: object) -> float | None:
 
 
 def _is_terminal_status(line: str) -> bool:
-    padded = f"{line} "
+    padded = f" {line.strip()} "
     return any(marker in padded for marker in TERMINAL_STATUS_MARKERS)
+
+
+def _last_state_line(status_lines: list[str]) -> str | None:
+    for line in reversed(status_lines):
+        if " WARN " not in f" {line.strip()} ":
+            return line
+    return None
 
 
 def _read_regular_bytes_counted(
@@ -139,6 +157,7 @@ def _open_dir_nofollow(dir_fd: int, name: str) -> int | None:
 DURATION_BOUNDS = (30, 60, 120, 300, 600, 1200, 1800, 3600, 7200, 14400, 28800, 86400)
 ROUND_BOUNDS = (0, 1, 2, 3, 5, 10)
 PIPELINE_FIELDS = ("repo", "runner", "model", "outcome")
+FIX_ROUNDS_PER_PR_FIELDS = ("repo", "runner", "model")
 
 
 def _records(raw: bytes):
@@ -278,9 +297,10 @@ def render(root: Path | str) -> str:
     fix_duration = _Histogram(DURATION_BOUNDS)
     fix_totals: Counter[tuple[str, ...]] = Counter()
     rounds_by_pr: Counter[tuple[str, str]] = Counter()
-    observed_prs: set[tuple[str, str]] = set()
+    observed_prs: dict[tuple[str, str], tuple[float | None, str, str]] = {}
     round_files_ok = True
     running_jobs = 0
+    now = time.time()
     last_outcome_ts: float | None = None
     read_errors = 0
     entries_seen = 0
@@ -401,7 +421,14 @@ def render(root: Path | str) -> str:
                                 else:
                                     repo = _field(record, "repo")
                                 if pr is not None:
-                                    observed_prs.add((repo, _field(record, "pr")))
+                                    pr_key = (repo, _field(record, "pr"))
+                                    candidate = (started_ts, runner or "unknown", model or "unknown")
+                                    prev = observed_prs.get(pr_key)
+                                    if prev is None or (
+                                        started_ts is not None
+                                        and (prev[0] is None or started_ts < prev[0])
+                                    ):
+                                        observed_prs[pr_key] = candidate
                             except ValueError:
                                 read_errors += 1
                                 continue
@@ -491,8 +518,18 @@ def render(root: Path | str) -> str:
                             status_lines = [
                                 line for line in status_text.splitlines() if line.strip()
                             ]
-                            if status_lines and not _is_terminal_status(status_lines[-1]):
-                                running_jobs += 1
+                            last_state = _last_state_line(status_lines)
+                            if last_state is not None and not _is_terminal_status(last_state):
+                                try:
+                                    status_stat = os.lstat("status", dir_fd=job_fd)
+                                except OSError:
+                                    read_errors += 1
+                                    continue
+                                if not stat.S_ISREG(status_stat.st_mode):
+                                    read_errors += 1
+                                    continue
+                                if now - status_stat.st_mtime <= MAX_RUNNING_AGE_SECONDS:
+                                    running_jobs += 1
                         finally:
                             os.close(job_fd)
                     if "rounds.jsonl" in round_sources:
@@ -573,8 +610,11 @@ def render(root: Path | str) -> str:
     )
     rounds_per_pr = _Histogram(ROUND_BOUNDS)
     if round_files_ok and not scan_capped:
-        for repo, pr in observed_prs:
-            rounds_per_pr.observe((repo[:MAX_LABEL_LENGTH],), rounds_by_pr[(repo, pr)])
+        for (repo, pr), (_, runner, model) in observed_prs.items():
+            rounds_per_pr.observe(
+                (repo[:MAX_LABEL_LENGTH], runner, model),
+                rounds_by_pr[(repo, pr)],
+            )
     lines.extend(executor.render(
         "kovan_pipeline_executor_duration_seconds", PIPELINE_FIELDS,
         "Kovan executor durations in seconds from retained batch records",
@@ -584,7 +624,7 @@ def render(root: Path | str) -> str:
         "Kovan fix-round durations in seconds from retained batch records",
     ))
     lines.extend(rounds_per_pr.render(
-        "kovan_pipeline_fix_rounds_per_pr", ("repo",),
+        "kovan_pipeline_fix_rounds_per_pr", FIX_ROUNDS_PER_PR_FIELDS,
         "Kovan fix rounds per distinct pull request in retained batch records",
     ))
     lines.extend((

@@ -1,5 +1,7 @@
 # Check-in operating model
 
+Superseded in part by [2026-12-03 kanban flow](2026-12-03-kanban-flow-and-owner-column-limit.md): the check-in PR and the window are retired.
+
 - Status: accepted, amended by [day and night shifts](2026-11-28-day-and-night-shifts.md), [check-in PR](2026-11-29-check-in-pr.md), [standing scope, Owner live gate and dispatch window](2026-11-30-owner-scope-gates-and-window.md) and [Owner working rules](2026-11-30-owner-working-rules.md)
 - Tracking: [#2084](https://github.com/yesvus/ops/issues/2084), [#2157](https://github.com/yesvus/ops/issues/2157), [#2186](https://github.com/yesvus/ops/issues/2186)
 
@@ -30,6 +32,9 @@ control point.
   `risk:medium` work on its own. The
   [morning pause](2026-11-30-owner-scope-gates-and-window.md) ends that night
   dispatch earlier when the check-in PR is opened before 08:00.
+
+> Superseded by item 7 of [the Kanban flow decision](2026-12-03-kanban-flow-and-owner-column-limit.md): the shifts are retired and dispatch runs at any hour under the existing gates.
+
 - Once the check-in PR is opened, pause new job dispatch until the Owner
   merges it and the next window opens. The pause gives the Owner time to
   review and discuss the plan. An explicit Owner request in the conversation
@@ -63,6 +68,9 @@ control point.
   `risk:high` PRs merge only in the day shift (08:00 to 17:00
   Europe/Istanbul), and at night a merge that Argo CD deploys to production
   automatically waits for the day shift, whatever its risk tier.
+
+> Superseded by item 7 of [the Kanban flow decision](2026-12-03-kanban-flow-and-owner-column-limit.md): `risk:high` merges, merges to Argo CD auto-sync production paths and live rollouts run only from 08:00 to 22:00 Europe/Istanbul; other merges run at any hour.
+
 - The weekly PR sweep sorts and reports only.
 - The orchestrator may use a banked Codex reset through a CLI path when the
   Codex weekly quota is exhausted and the natural reset is more than a day

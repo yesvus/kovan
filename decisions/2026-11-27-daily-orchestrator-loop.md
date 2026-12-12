@@ -22,6 +22,9 @@ depend on the Owner being present. Unattended merges need a risk bound.
   15. A provider without a quota metric (OpenCode Go) is bounded only by the
   job caps and stops receiving jobs after it reports a quota or rate-limit
   error.
+
+> Superseded by item 7 of [the Kanban flow decision](2026-12-03-kanban-flow-and-owner-column-limit.md): the shifts and scheduled ticks here are retired and dispatch runs at any hour under the existing gates.
+
 - On the first weekly tick of each month, the loop checks whether a frontier
   model is available for orchestration at about $100 per month from another
   vendor, and records the result on the tracking issue

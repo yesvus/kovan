@@ -8,6 +8,8 @@ import re
 import socket
 import sys
 
+from pathlib import Path
+
 from github_broker import PUSH_BUDGET, SOCKET
 
 
@@ -27,8 +29,6 @@ def display(data, view):
         print(f"{data['state']}/{data['status'] or ''}")
     elif view == "claim":
         print("0" if "in-progress" in data["labels"] else "null")
-    elif view == "needs-triage":
-        print(json.dumps("needs-triage" in data["labels"]))
     elif view == "areas":
         for label in data["labels"]:
             if label.startswith("area:"):
@@ -50,6 +50,8 @@ def display(data, view):
                           for row in data if issue.search(row["title"])]))
     elif view == "url":
         print(data["html_url"])
+    elif view == "capability":
+        print(data["capability"])
     else:
         print(json.dumps(data))
 
@@ -69,13 +71,17 @@ def main():
                 request[key] = value
         timeout = PUSH_BUDGET + 90 if action == "push" else 75
         with closing(Connection("localhost", timeout=timeout)) as connection:
-            connection.request("POST", "/action", json.dumps(request))
+            headers = {}
+            capability_file = os.environ.get("KOVAN_JOB_CAPABILITY_FILE")
+            if capability_file:
+                headers["X-Kovan-Capability"] = Path(capability_file).read_text().strip()
+            connection.request("POST", "/action", json.dumps(request), headers)
             response = connection.getresponse()
             data = json.load(response)
         if response.status != 200:
             print(f"kgh: {data['error']} (HTTP {response.status})", file=sys.stderr)
             return {403: 43, 404: 44}.get(response.status, 1)
-        display(data, view)
+        display(data, "capability" if action == "register" else view)
         return 0
     except (OSError, TypeError, ValueError, KeyError, http.client.HTTPException):
         print("kgh: broker request failed", file=sys.stderr)

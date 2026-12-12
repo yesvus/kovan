@@ -1,5 +1,7 @@
 # Day and night shifts inside the check-in window
 
+Superseded in part by [2026-12-03 kanban flow](2026-12-03-kanban-flow-and-owner-column-limit.md): the day and night shifts are retired.
+
 - Status: accepted, amended by [check-in PR](2026-11-29-check-in-pr.md) and [Owner working rules](2026-11-30-owner-working-rules.md)
 - Tracking: [#2273](https://github.com/yesvus/ops/issues/2273)
 
@@ -50,5 +52,7 @@ The check-in operating model is amended in its merge and dispatch rules; all
 its other provisions remain in force, including the job caps, provider quota
 rule, single-orchestrator Lease, merge gates and Owner-gated rollout steps. The
 night shift only narrows what may be dispatched, merged and rolled out.
+
+> Superseded by item 7 of [the Kanban flow decision](2026-12-03-kanban-flow-and-owner-column-limit.md): the shifts are retired and dispatch runs at any hour under the existing gates; `risk:high` merges, merges to Argo CD auto-sync production paths and live rollouts run only from 08:00 to 22:00 Europe/Istanbul.
 
 Claude (orchestrator), on behalf of @yesvus

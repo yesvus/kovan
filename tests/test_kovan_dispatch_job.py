@@ -25,7 +25,9 @@ class DispatchJobTests(unittest.TestCase):
         self.cwd = self.batch
         self.job = self.batch / "job-1"
         self.script = Path(shutil.copy2(SCRIPT, self.root))
-        shutil.copy2(SCRIPT.with_name("repository.sh"), self.root)
+        for name in ("repository.sh", "board.sh", "accounting.sh"):
+            shutil.copy2(SCRIPT.with_name(name), self.root)
+        self.write_prompts(self.batch)
         self.launched = self.root / "launched"
         self.runner = self.root / "run-job.sh"
         self.write_runner(
@@ -48,17 +50,24 @@ printf '2026-11-28T00:00:00Z %s #%s start author=runner:model\\n' "$1" "$2" > "$
         self.env.pop("KOVAN_GITHUB_BROKER", None)
         self.env.pop("KOVAN_PUSH_URL", None)
         self.env["PATH"] = f"{self.root}:{self.env['PATH']}"
-        self.env["TRIAGE_RESULT"] = "false"
+        self.env["BOARD_STATUS"] = "Todo"
         self.gh_calls = self.root / "gh-calls"
         self.env["GH_CALLS"] = str(self.gh_calls)
         gh = self.root / "gh"
         gh.write_text(r"""#!/usr/bin/env bash
 set -eu
-printf '%s %s %s\n' "$1" "$2" "$3" >> "$GH_CALLS"
-[[ $# == 4 && $1 == api && $2 == repos/*/issues/* && $3 == --jq ]]
-[[ $4 == *needs-triage* ]]
-[[ $TRIAGE_RESULT != error ]]
-printf '%s\n' "$TRIAGE_RESULT"
+printf '%s %s %s %s %s\n' "$1" "$2" "$5" "$7" "$9" >> "$GH_CALLS"
+[[ $# == 13 && $1 == api && $2 == graphql && $3 == --paginate ]]
+[[ $4 == -f && $5 == owner=yesvus && $6 == -f && $7 == repo=* ]]
+[[ $8 == -F && $9 == number=+([0-9]) && ${10} == -f && ${11} == *projectItems* ]]
+[[ ${12} == --jq && ${13} == *'.project.number == 5'* ]]
+case $BOARD_STATUS in
+  error) exit 1 ;;
+  no-item) exit 0 ;;
+  malformed) printf 'null\n' ;;
+  OPEN\|*) printf '%s\n' "$BOARD_STATUS" ;;
+  *) printf 'OPEN|ITEM|PROJECT|FIELD|%s|Triage=triage|Todo=todo\n' "$BOARD_STATUS" ;;
+esac
 """)
         gh.chmod(0o755)
         git = self.root / "git"
@@ -68,6 +77,10 @@ set -eu
 printf 'https://github.com/yesvus/%s.git\n' "${6##*/}"
 """)
         git.chmod(0o755)
+
+    def write_prompts(self, directory):
+        for name in ("author.md", "review.md"):
+            (directory / name).write_text("Work on {{ISSUE}} in {{BRANCH}}.\n")
 
     def write_runner(self, script):
         self.runner.write_text(script)
@@ -80,6 +93,35 @@ printf 'https://github.com/yesvus/%s.git\n' "${6##*/}"
             cwd=self.cwd, env=self.env, timeout=5, umask=0o022,
         )
 
+    def test_missing_batch_files_refuse_before_issue_lookup(self):
+        accounting = self.root / "accounting.sh"
+        author = self.batch / "author.md"
+        for missing in ((accounting,), (author,), (accounting, author)):
+            with self.subTest(missing=missing):
+                for path in missing:
+                    path.unlink()
+                result = self.dispatch("scope\n")
+                names = ", ".join(path.name for path in missing)
+                self.assertNotEqual(result.returncode, 0, result)
+                self.assertEqual(result.stderr, f"not dispatched job-1: missing batch files: {names}\n")
+                self.assertFalse(self.job.exists())
+                self.assertFalse(self.gh_calls.exists())
+                self.assertFalse(self.launched.exists())
+                shutil.copy2(SCRIPT.with_name("accounting.sh"), self.root)
+                self.write_prompts(self.batch)
+
+    def test_accounting_helpers_are_optional(self):
+        for name in (
+            "job_usage.py", "run_accounting.py", "routing.py", "routing.json",
+            "stats.py", "tiers.py",
+        ):
+            self.assertFalse((self.root / name).exists())
+        result = self.dispatch("Implement the scoped change.\n")
+        self.assertEqual(result.returncode, 0, result)
+        self.assertEqual(result.stdout, "started job-1\n")
+        self.assertEqual(result.stderr, "")
+        self.await_launch()
+
     def test_new_id(self):
         # Exercise both the working-directory default and an explicit override.
         for explicit in (False, True):
@@ -87,6 +129,7 @@ printf 'https://github.com/yesvus/%s.git\n' "${6##*/}"
                 if explicit:
                     self.batch = self.root / "override"
                     self.batch.mkdir()
+                    self.write_prompts(self.batch)
                     self.job = self.batch / "job-1"
                     self.env["KOVAN_BATCH_DIR"] = "../override"
                     self.launched.unlink()
@@ -101,34 +144,62 @@ printf 'https://github.com/yesvus/%s.git\n' "${6##*/}"
                 self.assertTrue(self.launched.exists())
                 self.assertEqual(
                     (self.job / "nohup").read_text().splitlines(),
-                    ["job-1", "2178", "runner", "model", "none", "none",
+                    ["job-1", "2178", "runner", "model", "opencode", "opencode-go/deepseek-v4.1-flash",
                      str(self.batch), "20261128", "Implement the scoped change."],
                 )
 
-    def test_triage_label_skips_dispatch(self):
+    def test_triage_status_skips_dispatch(self):
         for repository in ("yesvus/ops", "yesvus/birted"):
             with self.subTest(repository=repository):
-                self.env["TRIAGE_RESULT"] = "true"
+                self.env["BOARD_STATUS"] = "Triage"
                 args = () if repository == "yesvus/ops" else ("--repo", repository)
                 result = self.dispatch("scope\n", *args)
                 self.assertEqual(result.returncode, 0, result)
+                self.assertEqual(result.stdout, "skipped job-1: triage\n")
                 event = (self.batch / "events.log").read_text().splitlines()[-1]
-                self.assertTrue(event.endswith(" job-1 #2178 SKIP needs-triage"), event)
+                self.assertTrue(event.endswith(" job-1 #2178 SKIP triage"), event)
                 self.assertFalse(self.job.exists())
                 self.assertFalse(self.launched.exists())
         self.assertEqual(self.gh_calls.read_text().splitlines(), [
-            "api repos/yesvus/ops/issues/2178 --jq",
-            "api repos/yesvus/birted/issues/2178 --jq",
+            "api graphql owner=yesvus repo=ops number=2178",
+            "api graphql owner=yesvus repo=birted number=2178",
         ])
 
-    def test_unavailable_triage_labels_refuse_dispatch(self):
-        for response in ("error", "", "null"):
+    def test_issue_off_project_dispatches(self):
+        self.env["BOARD_STATUS"] = "no-item"
+        result = self.dispatch("scope\n")
+        self.assertEqual(result.returncode, 0, result)
+        self.assertEqual(result.stdout, "started job-1\n")
+        self.await_launch()
+
+    def test_unavailable_board_status_refuses_dispatch(self):
+        for response in ("error", "malformed", "OPEN|ITEM|PROJECT|FIELD|Triage"):
             with self.subTest(response=response):
-                self.env["TRIAGE_RESULT"] = response
-                self.assert_refused("scope\n", "issue labels unavailable")
+                self.env["BOARD_STATUS"] = response
+                self.assert_refused("scope\n", "issue status unavailable")
                 self.assertFalse(self.job.exists())
                 self.assertFalse(self.launched.exists())
         self.assertEqual(len(self.gh_calls.read_text().splitlines()), 3)
+
+    def test_broker_mode_refuses_without_board_status(self):
+        kgh_calls = self.root / "kgh-calls"
+        kgh = self.root / "kgh"
+        kgh.write_text(
+            "#!/usr/bin/env bash\n"
+            "printf '%s\\n' \"$*\" >> \"$KGH_CALLS\"\n"
+            "printf 'false\\n'\n"
+        )
+        kgh.chmod(0o755)
+        shutil.copy2(SCRIPT.with_name("github_broker.py"), self.root)
+        self.env["KOVAN_GITHUB_BROKER"] = "1"
+        self.env["KGH_CALLS"] = str(kgh_calls)
+        for board_status in ("Todo", "Triage"):
+            with self.subTest(board_status=board_status):
+                self.env["BOARD_STATUS"] = board_status
+                self.assert_refused("scope\n", "issue status unavailable in broker mode")
+                self.assertFalse(self.job.exists())
+                self.assertFalse(kgh_calls.exists())
+                self.assertFalse(self.gh_calls.exists())
 
     def test_branch_suffix(self):
         result = self.dispatch("Implement the scoped change.\n", "--suffix", "s3")
@@ -138,7 +209,7 @@ printf 'https://github.com/yesvus/%s.git\n' "${6##*/}"
         self.await_launch()
         self.assertEqual(
             (self.job / "nohup").read_text().splitlines(),
-            ["job-1", "2178", "runner", "model", "none", "none", "s3",
+            ["job-1", "2178", "runner", "model", "opencode", "opencode-go/deepseek-v4.1-flash", "s3",
              str(self.batch), "20261128", "Implement the scoped change."],
         )
 
@@ -149,7 +220,7 @@ printf 'https://github.com/yesvus/%s.git\n' "${6##*/}"
         self.await_launch()
         self.assertEqual(
             (self.job / "nohup").read_text().splitlines(),
-            ["job-1", "2178", "runner", "model", "none", "none", "s3",
+            ["job-1", "2178", "runner", "model", "opencode", "opencode-go/deepseek-v4.1-flash", "s3",
              str(self.batch), "20261128", "scope"],
         )
         self.assertEqual((self.job / "repo").read_text(), "yesvus/titiz\n")
@@ -183,7 +254,7 @@ printf 'https://github.com/yesvus/%s.git\n' "${6##*/}"
                 suffix = ["s3"] if prefix else []
                 self.assertEqual(
                     (self.job / "nohup").read_text().splitlines(),
-                    [self.job.name, "2178", "runner", "model", "none", "none",
+                    [self.job.name, "2178", "runner", "model", "opencode", "opencode-go/deepseek-v4.1-flash",
                      *suffix, "--base", "feature/parent", str(self.batch), "20261128", "scope"],
                 )
 
@@ -203,7 +274,7 @@ printf 'https://github.com/yesvus/%s.git\n' "${6##*/}"
                 self.assertFalse(self.launched.exists())
 
     def test_explicit_carbon_model_refuses_before_checkout_and_triage(self):
-        self.env["TRIAGE_RESULT"] = "error"
+        self.env["BOARD_STATUS"] = "error"
         for model in ("gemini-4-carbon-high", "opencode-go/Gemini-4-Carbon"):
             with self.subTest(model=model):
                 result = self.dispatch("scope\n", "--repo", "yesvus/kule", model=model)
@@ -250,6 +321,31 @@ printf 'https://github.com/yesvus/%s.git\n' "${6##*/}"
         self.assertEqual(result.stdout, "started job-1\n")
         self.assertTrue(self.launched.exists())
         self.assertEqual(seen.read_text(), "swept\n")
+
+    def test_invokes_worktree_sweep_after_tmp_sweep_and_ignores_failure(self):
+        order = self.root / "sweep-order"
+        sweep_tmp = self.root / "sweep-tmp.sh"
+        sweep_tmp.write_text(
+            '#!/bin/sh\n'
+            'printf "tmp %s\\n" "$KOVAN_BATCH_DIR" >> "$SWEEP_ORDER"\n'
+        )
+        sweep_tmp.chmod(0o755)
+        sweep_wt = self.root / "sweep-worktrees.sh"
+        sweep_wt.write_text(
+            '#!/bin/sh\n'
+            'printf "wt %s\\n" "$KOVAN_BATCH_DIR" >> "$SWEEP_ORDER"\n'
+            'exit 1\n'
+        )
+        sweep_wt.chmod(0o755)
+        self.env["SWEEP_ORDER"] = str(order)
+        result = self.dispatch("scope\n")
+        self.assertEqual(result.returncode, 0, result)
+        self.assertEqual(result.stdout, "started job-1\n")
+        self.assertIn("dispatch: sweep-worktrees.sh failed", result.stderr)
+        self.assertEqual(
+            order.read_text(),
+            f"tmp {self.batch}\nwt {self.batch}\n",
+        )
 
     def test_runner_refusal_releases_id(self):
         for message in ("SKIP issue in review", "FAIL setup rc=1"):
@@ -353,7 +449,7 @@ printf 'https://github.com/yesvus/%s.git\n' "${6##*/}"
         self.await_launch()
         self.assertEqual(
             (self.job / "nohup").read_text().splitlines(),
-            ["job-1", "2482", "codex", "gpt-6-luna", "none", "none",
+            ["job-1", "2482", "codex", "gpt-6-luna", "opencode", "opencode-go/deepseek-v4.1-flash",
              "s1", "--base", "main", "mechanical-multi-file"],
         )
         self.assertFalse((self.batch / "events.log").exists())
@@ -412,7 +508,7 @@ printf 'https://github.com/yesvus/%s.git\n' "${6##*/}"
         self.await_launch()
         self.assertEqual(
             (self.job / "nohup").read_text().splitlines(),
-            ["job-1", "2482", "codex", "gpt-6-luna", "none", "none"],
+            ["job-1", "2482", "codex", "gpt-6-luna", "opencode", "opencode-go/deepseek-v4.1-flash"],
         )
 
     def test_dispatch_by_class_refuses_when_prometheus_url_unset(self):
@@ -486,6 +582,38 @@ printf 'https://github.com/yesvus/%s.git\n' "${6##*/}"
         self.assertEqual(len(events), 2)
         self.assertIn("override", events[0])
         self.assertIn("WARN override reason missing", events[1])
+
+    def test_prereview_env_disable_and_override(self):
+        self.env["KOVAN_PREREVIEW"] = "none"
+        result = self.dispatch("scope\n")
+        self.assertEqual(result.returncode, 0, result)
+        self.await_launch()
+        self.assertEqual(
+            (self.job / "nohup").read_text().splitlines()[:6],
+            ["job-1", "2178", "runner", "model", "none", "none"],
+        )
+
+        self.job = self.batch / "job-2"
+        self.launched.unlink()
+        self.env["KOVAN_PREREVIEW"] = "codex gpt-6-luna"
+        result = self.dispatch("scope\n")
+        self.assertEqual(result.returncode, 0, result)
+        self.await_launch()
+        self.assertEqual(
+            (self.job / "nohup").read_text().splitlines()[:6],
+            ["job-2", "2178", "runner", "model", "codex", "gpt-6-luna"],
+        )
+
+        self.job = self.batch / "job-3"
+        self.launched.unlink()
+        self.env["KOVAN_PREREVIEW"] = "codex"
+        result = self.dispatch("scope\n")
+        self.assertNotEqual(result.returncode, 0, result)
+        self.assertEqual(
+            result.stdout,
+            'not dispatched job-3: invalid KOVAN_PREREVIEW (expected none or "<runner> <model>")\n',
+        )
+        self.assertFalse(self.launched.exists())
 
     def assert_refused(self, scope, reason, *extra):
         result = self.dispatch(scope, *extra)

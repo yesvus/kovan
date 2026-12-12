@@ -6,13 +6,13 @@ import os
 import re
 import stat
 import subprocess
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from threading import Thread
 from time import monotonic, sleep, time_ns
 from zoneinfo import ZoneInfo
 
-from . import capacity
+from . import capacity, gates
 from .routing import Refused, override, quota, route, task_for
 from .stalls import NANOSECONDS, STALL_EVENT, activity_mtime, spec_mtime, stall_threshold
 
@@ -102,15 +102,6 @@ def parse_event(seq, line):
     }
 
 
-def plan_valid(now, plan_date):
-    """Check the window using the recorded time of the check-in direction."""
-    if now.utcoffset() is None or plan_date is None or plan_date.utcoffset() is None:
-        return False
-    next_day = plan_date.astimezone(ISTANBUL).date() + timedelta(days=1)
-    closes = datetime.combine(next_day, time(8), ISTANBUL)
-    return plan_date <= now < closes
-
-
 def attempt_time(lines):
     return parse_time(lines[0].split(maxsplit=1)[0]) if lines and lines[0].split() else None
 
@@ -150,7 +141,7 @@ def launch(args, *, cwd, env):
 
 
 class Batch:
-    def __init__(self, directory, prometheus_url, fix_helper, plan_date):
+    def __init__(self, directory, prometheus_url, fix_helper, plan_date=None):
         self.directory = Path(directory).resolve(strict=True)
         if not self.directory.is_dir():
             raise Refused("batch directory must exist")
@@ -158,11 +149,8 @@ class Batch:
         self.fix_helper = Path(fix_helper)
         if not self.fix_helper.is_absolute():
             raise Refused("fix helper must be an absolute configured path")
+        # Existing callers may still pass and read this metadata.
         self.plan_date = plan_date
-
-    def check_window(self):
-        if not plan_valid(datetime.now(UTC), self.plan_date):
-            raise Refused("no active check-in plan")
 
     def job_path(self, job_id):
         validate_id(job_id)
@@ -209,7 +197,6 @@ class Batch:
         raise Refused(f"{message} ({type(error).__name__})") from error
 
     def dispatch(self, issue, task_class, scope, job_id, model=None, reason=None):
-        self.check_window()
         task_for(task_class)
         if type(issue) is not int or issue < 1:
             raise Refused("issue must be a positive integer")
@@ -219,12 +206,16 @@ class Batch:
         if path.exists() or path.is_symlink():
             raise Refused("job directory already exists")
         decision = self.select_executor(task_class, model, reason)
+        waiting_human = gates.check_dispatch_gates(self, issue, job_id=job_id)
         with capacity.lock(self):
-            self.check_window()
             capacity.check(self)
-            return self._start_job(issue, scope, path, model, decision)
+            started = self._start_job(issue, task_class, scope, path, model, decision)
+            self.append_event(
+                f"{job_id} #{issue}", gates.format_waiting_human_log(waiting_human)
+            )
+            return started
 
-    def _start_job(self, issue, scope, path, model, decision):
+    def _start_job(self, issue, task_class, scope, path, model, decision):
         job_id = path.name
         try:
             path.mkdir(mode=0o700)
@@ -236,9 +227,16 @@ class Batch:
             event = {"action": "dispatch", "issue": issue, "override": model is not None, **decision}
             self.append_event(subject, json.dumps(event))
             runner = Path(__file__).with_name("run-job.sh").resolve()
-            env = {**os.environ, "KOVAN_BATCH_DIR": str(self.directory),
-                   "KOVAN_BATCH_DATE": self.plan_date.astimezone(ISTANBUL).strftime("%Y%m%d")}
-            self.check_window()
+            env = {
+                **os.environ,
+                "KOVAN_BATCH_DIR": str(self.directory),
+                "KOVAN_TASK_CLASS": "override" if model is not None else task_class,
+            }
+            batch_name = re.fullmatch(r"day-([0-9]{8})", self.directory.name)
+            if not env.get("KOVAN_BATCH_DATE"):
+                env["KOVAN_BATCH_DATE"] = (
+                    batch_name[1] if batch_name else datetime.now(ISTANBUL).strftime("%Y%m%d")
+                )
             pid = launch(
                 [str(runner), job_id, str(issue), decision["runner"], decision["model"], "none", "none"],
                 cwd=self.directory, env=env,
@@ -248,7 +246,6 @@ class Batch:
         return {"job": job_id, "pid": pid, **decision}
 
     def fix(self, job_id, name, spec, model=None, reason=None):
-        self.check_window()
         validate_id(name)
         if name in JOB_OWNED_MD:
             raise Refused("fix name is a job-owned file")
@@ -284,7 +281,6 @@ class Batch:
                 raise Refused("a fix is already running for this job") from None
         # Best-effort refusal only: the lock is released here. The helper takes
         # it itself and queues behind a fix that is already running.
-        self.check_window()
         try:
             spec_file = open_regular(spec_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, "w")
         except FileExistsError:
@@ -295,7 +291,6 @@ class Batch:
                 spec_file.write(spec)
             event = {"action": "fix", "override": model is not None, **decision}
             self.append_event(subject, json.dumps(event))
-            self.check_window()
             pid = launch(
                 [str(self.fix_helper), job_id, name, decision["runner"], decision["model"]],
                 cwd=self.directory, env={**os.environ, "KOVAN_BATCH_DIR": str(self.directory)},

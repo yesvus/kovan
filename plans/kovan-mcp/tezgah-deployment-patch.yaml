@@ -1,0 +1,103 @@
+# Inert Kustomize strategic-merge patch for apps/tezgah/deployment.yaml.
+# Not referenced by apps/tezgah/kustomization.yaml or any Argo Application.
+# Activation is risk:critical; see the private ops repository.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tezgah
+  namespace: tezgah
+spec:
+  template:
+    spec:
+      containers:
+      - name: kovan-mcp
+        image: example.invalid/kovan-mcp:example
+        imagePullPolicy: IfNotPresent
+        command:
+        - /bin/sh
+        - -ec
+        # The server binds loopback by default; this sidecar explicitly opts into
+        # the all-interface bind so the kovan-mcp Service can reach it.
+        args:
+        - |
+          exec /usr/bin/python3 -B -m tools.kovan.server \
+            --transport streamable-http \
+            --host 0.0.0.0 \
+            --port 8790
+        env:
+        - name: PYTHONPATH
+          value: /example/workspace/source
+        - name: KOVAN_MCP_TRANSPORT
+          value: streamable-http
+        - name: KOVAN_MCP_HOST
+          value: "0.0.0.0"
+        - name: KOVAN_MCP_PORT
+          value: "8790"
+        - name: KOVAN_BATCH_DIR
+          value: /example/workspace/jobs/current
+        - name: KOVAN_PROMETHEUS_URL
+          value: "in-cluster metrics endpoint"
+        - name: KOVAN_FIX_HELPER
+          value: /example/workspace/source/tools/kovan/run-fix.sh
+        - name: GH_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: example-github-secret
+              key: GH_TOKEN
+        - name: KOVAN_PROJECT_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: example-project-secret
+              key: KOVAN_PROJECT_TOKEN
+              optional: true
+        - name: HOME
+          value: /example/workspace/home
+        - name: TMPDIR
+          value: /tmp/example-runtime
+        - name: TMP
+          value: /tmp/example-runtime
+        - name: TEMP
+          value: /tmp/example-runtime
+        ports:
+        - name: kovan-mcp
+          containerPort: 8790
+          protocol: TCP
+        resources:
+          requests:
+            cpu: 25m
+            memory: 64Mi
+            ephemeral-storage: 32Mi
+          limits:
+            cpu: 250m
+            memory: 256Mi
+            ephemeral-storage: 128Mi
+        securityContext:
+          runAsNonRoot: true
+          runAsUser: 10001
+          readOnlyRootFilesystem: true
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop:
+            - ALL
+        volumeMounts:
+        - name: home
+          mountPath: /example/workspace
+          mountPropagation: None
+        - name: tmp
+          mountPath: /tmp
+          mountPropagation: None
+        - name: github-broker-socket
+          mountPath: /run/example-broker
+          readOnly: true
+        readinessProbe:
+          tcpSocket:
+            port: kovan-mcp
+          initialDelaySeconds: 5
+          periodSeconds: 10
+          failureThreshold: 3
+        livenessProbe:
+          tcpSocket:
+            port: kovan-mcp
+          initialDelaySeconds: 20
+          periodSeconds: 30
+          failureThreshold: 5

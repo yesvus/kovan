@@ -3,14 +3,18 @@
 import base64
 from datetime import datetime, timedelta, timezone
 import fcntl
+from functools import partial
 from http.server import BaseHTTPRequestHandler
 import json
 import os
 from pathlib import Path
 import re
+import secrets
+import select
 import socket
 import socketserver
 import stat
+import struct
 import subprocess
 import tempfile
 import threading
@@ -27,6 +31,8 @@ RISK_FLOOR_LABELS = frozenset({"risk:low", "risk:medium", "risk:high"})
 SHA = re.compile(r"[0-9a-f]{40}")
 MAX_BODY = 1024 * 1024
 PUSH_BUDGET = 180
+PUSH_MAX_BYTES = 16 * 1024 * 1024
+PUSH_CONCURRENCY = 1
 # An explicit PATH is required: the default POSIX search path starts with an
 # empty element, so a worker worktree could supply the broker's git.
 SAFE_PATH = "/usr/bin:/bin"
@@ -100,7 +106,40 @@ def git(args, cwd, env, timeout=60):
                           stdin=subprocess.DEVNULL, timeout=timeout).stdout
 
 
-def push(repo, branch, head, worktree, base, token):
+def check_pack_budget(cwd, env, head, deadline, limit):
+    # Count a pack without delta compression or object reuse so the estimate
+    # does not depend on the worker's local pack layout.
+    with subprocess.Popen(
+        ["git", "pack-objects", "--stdout", "--revs", "--window=0", "--no-reuse-object"],
+        cwd=cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL, bufsize=0,
+    ) as pack:
+        try:
+            pack.stdin.write(f"{head}\n^refs/broker/base\n".encode())
+            pack.stdin.close()
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0 or not select.select([pack.stdout], [], [], remaining)[0]:
+                    raise Refused(504, "git push timed out")
+                chunk = os.read(pack.stdout.fileno(), min(limit + 1, 65536))
+                if not chunk:
+                    break
+                limit -= len(chunk)
+                if limit < 0:
+                    raise Refused(413, "push exceeds byte budget")
+            if pack.wait(timeout=max(0.01, deadline - time.monotonic())) != 0:
+                raise Refused(502, "could not measure push size")
+        except BrokenPipeError:
+            raise Refused(502, "could not measure push size") from None
+        except subprocess.TimeoutExpired:
+            raise Refused(504, "git push timed out") from None
+        finally:
+            if pack.poll() is None:
+                pack.kill()
+                pack.wait()
+
+
+def push(repo, branch, head, worktree, base, token, *, max_bytes=PUSH_MAX_BYTES):
     deadline = time.monotonic() + PUSH_BUDGET
 
     def timed(args, cwd, env):
@@ -136,6 +175,7 @@ def push(repo, branch, head, worktree, base, token):
             if not os.path.isabs(object_dir) or any(c in object_dir for c in (":", "\n", '"')):
                 raise Refused(400, "invalid worktree object directory")
             env["GIT_ALTERNATE_OBJECT_DIRECTORIES"] = object_dir
+            check_pack_budget(scratch, env, head, deadline, max_bytes)
             common = timed(["merge-base", "refs/broker/base", head], scratch, env).strip().decode()
             changes = [
                 ["diff", "--no-renames", "--name-only", common + ".." + head],
@@ -162,8 +202,15 @@ ACTIONS = {
     "pr-labels-add": ("POST", "/issues/{number}/labels", ("number", "labels")),
     "issue-status": ("PATCH", "/issues/{number}", ("number", "status")),
     "pr-create": ("POST", "/pulls", ("head", "base", "title", "body")),
+    "pr-edit": ("PATCH", "/pulls/{number}", ("number", "title", "body")),
+    "pr-ready": ("GET", "/pulls/{number}", ("number",)),
     "push": (None, None, ("branch", "worktree", "commit")),
 }
+
+
+CONTROL = {"register", "revoke"}
+WORKER_ISSUE = {"issue-get", "issue-comments", "issue-comment"}
+WORKER_PR = {"pr-edit", "pr-ready", "pr-comment"}
 
 
 def scalar(value, kind, nullable=False):
@@ -197,18 +244,72 @@ def filtered(action, data):
 
 
 class Broker:
-    def __init__(self, token, call=http, push_branch=push):
+    def __init__(self, token, call=http, push_branch=push, *, dispatcher_uid=None):
         self.token, self.call, self.push_branch = token, call, push_branch
+        self.dispatcher_uid = dispatcher_uid
         self.created_prs = set()
+        self.jobs = {}
+        self.capabilities = {}
+        self.lock = threading.Lock()
+        self.push_slots = threading.BoundedSemaphore(
+            max(1, int(os.environ.get("KOVAN_BROKER_PUSH_CONCURRENCY", PUSH_CONCURRENCY))))
 
-    def handle(self, request):
+    def control(self, action, repo, request):
+        expected = {"job", "number", "branch"} if action == "register" else {"job"}
+        job = request.get("job", "")
+        if (request.keys() != expected or not isinstance(job, str)
+                or not re.fullmatch(r"[a-zA-Z0-9._/-]{1,160}", job)):
+            raise Refused(400, "invalid job binding")
+        with self.lock:
+            key = (repo, job)
+            if action == "revoke":
+                capability = self.jobs.pop(key, None)
+                self.capabilities.pop(capability, None)
+                return "{}"
+            branch, issue = request["branch"], request["number"]
+            if (not isinstance(branch, str) or not isinstance(issue, str)
+                    or not re.fullmatch(r"[1-9][0-9]*", issue)
+                    or not BRANCH.fullmatch(branch) or not branch.startswith(f"day/{issue}-")):
+                raise Refused(400, "invalid job binding")
+            if key in self.jobs or any(
+                binding["repo"] == repo and binding["branch"] == branch
+                for binding in self.capabilities.values()
+            ):
+                raise Refused(409, "job or branch already registered")
+            capability = secrets.token_urlsafe(32)
+            self.jobs[key] = capability
+            self.capabilities[capability] = {
+                "repo": repo, "issue": issue, "branch": branch, "pr": None,
+            }
+            return json.dumps({"capability": capability})
+
+    def authorize(self, action, repo, request, capability, peer_uid):
+        if capability is None and peer_uid is not None and peer_uid == self.dispatcher_uid:
+            return
+        with self.lock:
+            binding = self.capabilities.get(capability)
+            if binding is None:
+                raise Refused(403, "missing or invalid job capability")
+            number = request.get("number")
+            if binding["repo"] == repo and (
+                (action in WORKER_ISSUE and number == binding["issue"])
+                or (action in WORKER_PR and number is not None and number == binding["pr"])
+                or (action == "push" and request.get("branch") == binding["branch"])
+            ):
+                return
+        raise Refused(403, "action outside job binding")
+
+    def handle(self, request, *, capability=None, peer_uid=None):
         action, repo = request.pop("action"), request.pop("repo")
-        method, path, fields = ACTIONS[action]
+        self.authorize(action, repo, request, capability, peer_uid)
         if (not isinstance(repo, str)
                 or not re.fullmatch(r"yesvus/[A-Za-z0-9_.-]{1,100}", repo)
                 or repo.split("/")[1] in (".", "..")
                 or not allowed_repo(repo)):
             raise Refused(400, "repository is not allow-listed")
+        if action in CONTROL:
+            return self.control(action, repo, request)
+        method, path, fields = ACTIONS[action]
         if request.keys() != set(fields) or any(
                 not isinstance(value, list if key == "labels" else str) for key, value in request.items()):
             raise Refused(400, "invalid broker parameters")
@@ -247,7 +348,12 @@ class Broker:
                     or (action == "pr-create" and request["base"] != base)):
                 raise Refused(400, "invalid default branch")
             if action == "push":
-                self.push_branch(repo, branch, request["commit"], request["worktree"], base, token)
+                if not self.push_slots.acquire(blocking=False):
+                    raise Refused(429, "push concurrency limit reached")
+                try:
+                    self.push_branch(repo, branch, request["commit"], request["worktree"], base, token)
+                finally:
+                    self.push_slots.release()
                 return "{}"
 
         url = endpoint + (path.format(number=request.get("number"),
@@ -270,7 +376,28 @@ class Broker:
             raise Refused(404, "issue status unavailable")
         result = filtered(action, data)
         if action == "pr-create":
-            self.created_prs.add((repo, str(scalar(data["number"], int))))
+            number = str(scalar(data["number"], int))
+            with self.lock:
+                self.created_prs.add((repo, number))
+                for binding in self.capabilities.values():
+                    if binding["repo"] == repo and binding["branch"] == branch:
+                        binding["pr"] = number
+        if action == "pr-ready" and scalar(scalar(data, dict).get("draft"), bool):
+            query = (
+                "mutation($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) "
+                "{ pullRequest { isDraft } } }"
+            )
+            status, data, _ = self.call("POST", API + "/graphql", headers, {
+                "query": query, "variables": {"id": scalar(data.get("node_id"), str)},
+            })
+            self.check_status(status)
+            response = scalar(data, dict)
+            if response.get("errors"):
+                raise Refused(502, "PR could not be marked ready")
+            for key in ("data", "markPullRequestReadyForReview", "pullRequest"):
+                response = scalar(response.get(key), dict)
+            if response.get("isDraft") is not False:
+                raise Refused(502, "PR could not be marked ready")
         return json.dumps(result).replace(token, "[redacted]")
 
     @staticmethod
@@ -304,9 +431,11 @@ class Handler(BaseHTTPRequestHandler):
             request = json.loads(self.rfile.read(length))
             if (not isinstance(request, dict)
                     or not isinstance(request.get("action"), str)
-                    or request["action"] not in ACTIONS or "repo" not in request):
+                    or request["action"] not in ACTIONS.keys() | CONTROL or "repo" not in request):
                 raise Refused(400, "unknown broker action")
-            body = self.server.broker.handle(request)
+            peer = self.request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, struct.calcsize("iII"))
+            _, uid, _ = struct.unpack("iII", peer)
+            body = self.server.broker.handle(request, capability=self.headers.get("X-Kovan-Capability"), peer_uid=uid)
             status = 200
         except Refused as exc:
             status, body = exc.status, json.dumps({"error": str(exc)})
@@ -388,8 +517,18 @@ def create_server(path, broker):
 
 
 def main():
+    try:
+        max_bytes = int(os.environ.get("KOVAN_BROKER_PUSH_MAX_BYTES", PUSH_MAX_BYTES))
+    except ValueError:
+        max_bytes = 0
+    if max_bytes <= 0:
+        raise SystemExit("KOVAN_BROKER_PUSH_MAX_BYTES must be a positive integer")
     path = os.environ.get("KOVAN_BROKER_SOCKET", SOCKET)
-    with create_server(path, Broker(Token())) as server:
+    dispatcher_uid = int(os.environ["KOVAN_BROKER_DISPATCHER_UID"])
+    if dispatcher_uid == int(os.environ.get("KOVAN_BROKER_WORKER_UID", "10001")):
+        raise SystemExit("broker dispatcher UID must differ from the Tezgah worker UID")
+    with create_server(path, Broker(Token(), push_branch=partial(push, max_bytes=max_bytes),
+                                    dispatcher_uid=dispatcher_uid)) as server:
         try:
             server.serve_forever()
         finally:

@@ -10,8 +10,9 @@ import subprocess
 import sys
 import tempfile
 from threading import Event, Thread
+import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 TOOLS = Path(__file__).resolve().parents[1] / "tools/kovan"
 sys.path.insert(0, str(TOOLS))
@@ -25,14 +26,17 @@ URL = "https://github.com/yesvus/ops/pull/42"
 
 
 @contextmanager
-def serve(service):
+def serve(service, *, dispatcher=True):
+    if dispatcher:
+        service.dispatcher_uid = os.getuid()
     with tempfile.TemporaryDirectory() as root:
         path = Path(root) / "broker.sock"
         with broker.create_server(str(path), service) as server:
             thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01})
             thread.start()
             try:
-                yield {"KOVAN_GITHUB_BROKER": "1", "KOVAN_BROKER_SOCKET": str(path)}
+                yield {"KOVAN_GITHUB_BROKER": "1", "KOVAN_BROKER_SOCKET": str(path),
+                       "KOVAN_BROKER_WORKER_UID": str(os.getuid())}
             finally:
                 server.shutdown()
                 thread.join()
@@ -68,34 +72,215 @@ class BrokerTest(unittest.TestCase):
         self.service = broker.Broker(self.token, self.sender, self.push)
         self.env = self.enterContext(serve(self.service))
 
-    def client(self, action, *args, repo="yesvus/ops", view="json"):
+    def client(self, action, *args, repo="yesvus/ops", view="json", capability_file=""):
         return subprocess.run([str(TOOLS / "kgh"), repo, action, view, *args],
-                              env={**os.environ, **self.env}, capture_output=True, text=True, timeout=5)
+                              env={**os.environ, **self.env, "KOVAN_JOB_CAPABILITY_FILE": str(capability_file)}, capture_output=True, text=True, timeout=5)
 
-    def test_issue_triage_view(self):
+    def worker_capability(self):
+        result = self.client("register", "job=test/job", "number=2045", f"branch={BRANCH}")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        path = Path(self.env["KOVAN_BROKER_SOCKET"]).with_name("capability")
+        path.write_text(result.stdout)
+        return path
+
+    def test_missing_unknown_and_revoked_worker_capabilities(self):
+        capability = self.worker_capability()
+        self.service.dispatcher_uid = None
+        for path in ("", capability.with_name("unknown")):
+            if path:
+                path.write_text("unknown")
+            result = self.client("issue-get", "number=2045", capability_file=path)
+            self.assertIn("missing or invalid job capability (HTTP 403)", result.stderr)
+        self.service.dispatcher_uid = os.getuid()
+        result = self.client("revoke", "job=test/job")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.client("issue-get", "number=2045", capability_file=capability)
+        self.assertIn("missing or invalid job capability (HTTP 403)", result.stderr)
+        self.token.get.assert_not_called()
+
+    def test_worker_refusals_do_not_contact_github(self):
+        capability = self.worker_capability()
+        for action, args in (
+            ("push", ("branch=day/2045-20261126-other",)),
+            ("push", (f"branch=+{BRANCH}",)),
+            ("push", (f"branch=refs/tags/{BRANCH}",)),
+            ("push", (f"branch={BRANCH}", "worktree=/tmp", f"commit={HEAD}", "force=true")),
+            ("pr-edit", ("number=43", "title=t", "body=b")),
+            ("pr-ready", ("number=43",)),
+            ("pr-comment", ("number=43", "body=b")),
+            ("issue-comment", ("number=2046", "body=b")),
+            ("merge", ("number=42",)),
+            ("label-add", ("number=2045", "labels=in-progress")),
+            ("issue-status", ("number=2045", "status=In progress")),
+            ("register", ("job=escalate", "number=2045", f"branch={BRANCH}")),
+            ("revoke", ("job=test/job",)),
+        ):
+            with self.subTest(action=action, args=args):
+                result = self.client(action, *args, capability_file=capability)
+                self.assertIn("HTTP 400" if action == "merge" or "force=true" in args else "HTTP 403",
+                              result.stderr)
+        result = self.client("issue-comment", "number=2045", "body=b", repo="yesvus/birted",
+                             capability_file=capability)
+        self.assertIn("HTTP 403", result.stderr)
+        self.token.get.assert_not_called()
+        self.sender.assert_not_called()
+        self.push.assert_not_called()
+
+    def test_worker_can_push_comment_and_edit_only_after_its_pr_is_bound(self):
+        capability = self.worker_capability()
+
+        def respond(method, url, headers, body=None):
+            if url.endswith("/pulls/42"):
+                return 200, {"draft": True, "node_id": "test-node"}, {}
+            if url == broker.API + "/graphql":
+                return 200, {"data": {"markPullRequestReadyForReview": {
+                    "pullRequest": {"isDraft": False}}}}, {}
+            return github_response(method, url, headers, body)
+
+        self.sender.side_effect = respond
+        result = self.client("pr-edit", "number=42", "title=t", "body=b", capability_file=capability)
+        self.assertIn("HTTP 403", result.stderr)
+        result = self.client("pr-create", f"head={BRANCH}", "base=main", "title=t", "body=b")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for action, args in (
+            ("push", (f"branch={BRANCH}", "worktree=/tmp", f"commit={HEAD}")),
+            ("issue-comment", ("number=2045", "body=issue")),
+            ("pr-comment", ("number=42", "body=pr")),
+            ("pr-edit", ("number=42", "title=t", "body=b")),
+            ("pr-ready", ("number=42",)),
+        ):
+            with self.subTest(action=action):
+                result = self.client(action, *args, capability_file=capability)
+                self.assertEqual(result.returncode, 0, result.stderr)
+        self.push.assert_called_once_with("yesvus/ops", BRANCH, HEAD, "/tmp", "main", FAKE)
+        self.assertEqual(self.sender.call_args.args[3]["variables"], {"id": "test-node"})
+
+    def test_pr_ready_refuses_missing_response_keys(self):
+        complete_rest = {"draft": True, "node_id": "test-node"}
+        for rest, graphql in (
+            ({}, {}),
+            ({"draft": True}, {}),
+            (complete_rest, {}),
+            (complete_rest, {"data": {}}),
+            (complete_rest, {"data": {"markPullRequestReadyForReview": {}}}),
+            (complete_rest, {"data": {"markPullRequestReadyForReview": {"pullRequest": {}}}}),
+        ):
+            with self.subTest(rest=rest, graphql=graphql):
+                self.sender.side_effect = [(200, rest, {}), (200, graphql, {})]
+                with self.assertRaises(broker.Refused) as error:
+                    self.service.handle({"action": "pr-ready", "repo": "yesvus/ops", "number": "42"},
+                                        peer_uid=os.getuid())
+                self.assertEqual(error.exception.status, 502)
+
+    def test_concurrent_push_is_refused_and_slot_is_released(self):
+        capability = self.worker_capability()
+        started, release = Event(), Event()
+
+        def slow_push(*_args):
+            started.set()
+            release.wait(10)
+            raise broker.Refused(502, "test push fails")
+
+        self.push.side_effect = slow_push
+        args = (f"branch={BRANCH}", "worktree=/tmp", f"commit={HEAD}")
+        thread = Thread(target=self.client, args=("push", *args), kwargs={"capability_file": capability})
+        thread.start()
+        try:
+            self.assertTrue(started.wait(5))
+            result = self.client("push", *args, capability_file=capability)
+            self.assertIn("push concurrency limit reached (HTTP 429)", result.stderr)
+            self.push.assert_called_once()
+        finally:
+            release.set()
+            thread.join()
+        self.push.side_effect = None
+        result = self.client("push", *args, capability_file=capability)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_push_pack_byte_budget(self):
+        with tempfile.TemporaryDirectory() as repo:
+            env = {"PATH": broker.SAFE_PATH}
+            broker.git(["init", "-q", "--template="], repo, env)
+            for name in ("base", "head"):
+                (Path(repo) / name).write_bytes(os.urandom(2048))
+                broker.git(["add", name], repo, env)
+                broker.git(["-c", "user.name=test", "-c", "user.email=test@example.invalid",
+                            "commit", "-qm", name], repo, env)
+                if name == "base":
+                    broker.git(["update-ref", "refs/broker/base", "HEAD"], repo, env)
+            head = broker.git(["rev-parse", "HEAD"], repo, env).decode().strip()
+            with self.assertRaisesRegex(broker.Refused, "push exceeds byte budget") as error:
+                broker.check_pack_budget(repo, env, head, time.monotonic() + 5, 1024)
+            self.assertEqual(error.exception.status, 413)
+            broker.check_pack_budget(repo, env, head, time.monotonic() + 5, 8192)
+
+    def test_pack_probe_failures_are_mapped_and_process_is_reaped(self):
+        for status in (502, 504):
+            with self.subTest(status=status):
+                pack = Mock()
+                pack.poll.return_value = None
+                if status == 502:
+                    pack.stdin.write.side_effect = BrokenPipeError
+                else:
+                    pack.wait.side_effect = [subprocess.TimeoutExpired("pack-objects", 1), -9]
+                with (patch.object(broker.subprocess, "Popen") as popen,
+                      patch.object(broker.select, "select", return_value=([pack.stdout], [], [])),
+                      patch.object(broker.os, "read", return_value=b""),
+                      self.assertRaises(broker.Refused) as error):
+                    popen.return_value.__enter__.return_value = pack
+                    broker.check_pack_budget("/tmp", {}, HEAD, time.monotonic() + 5, 1024)
+                self.assertEqual(error.exception.status, status)
+                self.assertEqual(pack.method_calls[-2:], [call.kill(), call.wait()])
+
+    def test_invalid_pack_budgets_are_rejected_at_startup(self):
+        for value in ("invalid", "0", "-1"):
+            with (self.subTest(value=value),
+                  patch.dict(os.environ, {"KOVAN_BROKER_PUSH_MAX_BYTES": value,
+                                          "KOVAN_BROKER_DISPATCHER_UID": "10000"}),
+                  patch.object(broker, "create_server", side_effect=AssertionError("broker started"))):
+                with self.assertRaisesRegex(SystemExit, "KOVAN_BROKER_PUSH_MAX_BYTES must be a positive integer"):
+                    broker.main()
+
+    def test_over_budget_worker_push_stops_before_publication(self):
+        capability = self.worker_capability()
+        self.service.push_branch = broker.push
+        worktree = Path(self.env["KOVAN_BROKER_SOCKET"]).parent
+        with (patch.object(broker, "git", side_effect=[b"/fake/objects\n", HEAD.encode(), b"", b""]) as git,
+              patch.object(broker, "check_pack_budget", side_effect=broker.Refused(413, "push exceeds byte budget"))):
+            result = self.client("push", f"branch={BRANCH}", f"worktree={worktree}", f"commit={HEAD}",
+                                 capability_file=capability)
+        self.assertIn("push exceeds byte budget (HTTP 413)", result.stderr)
+        self.assertEqual([call.args[0][0] for call in git.call_args_list], ["rev-parse", "rev-parse", "init", "fetch"])
+
+    def test_issue_status_view(self):
         def response(*args):
-            status, data, headers = github_response(*args)
+            code, data, headers = github_response(*args)
             if isinstance(data, dict) and "labels" in data:
-                data["labels"] = labels
-            return status, data, headers
+                data["status"] = issue_status
+            return code, data, headers
 
         self.sender.side_effect = response
-        for labels, expected in (([], "false\n"), ([{"name": "needs-triage"}], "true\n")):
-            with self.subTest(labels=labels):
-                result = self.client("issue-get", "number=2045", view="needs-triage")
+        for issue_status, expected in (
+            (None, "\n"),
+            ({"name": "Triage"}, "Triage\n"),
+            ({"name": "Todo"}, "Todo\n"),
+        ):
+            with self.subTest(status=issue_status):
+                result = self.client("issue-get", "number=2045", view="status")
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout, expected)
 
-        labels = {}
-        result = self.client("issue-get", "number=2045", view="needs-triage")
+        issue_status = {"name": []}
+        result = self.client("issue-get", "number=2045", view="status")
         self.assertNotEqual(result.returncode, 0, result)
         self.assertEqual(result.stdout, "")
 
     def test_socket_and_filtered_response(self):
+        capability_file = self.worker_capability()
         logs = StringIO()
         with redirect_stderr(logs):
-            result = self.client("issue-get", "number=2045")
-            comments = self.client("issue-comments", "number=2045")
+            result = self.client("issue-get", "number=2045", capability_file=capability_file)
+            comments = self.client("issue-comments", "number=2045", capability_file=capability_file)
         self.assertEqual(stat.S_IMODE(Path(self.env["KOVAN_BROKER_SOCKET"]).stat().st_mode), 0o660)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(comments.returncode, 0, comments.stderr)
@@ -138,7 +323,7 @@ class BrokerTest(unittest.TestCase):
                                          "body": "", "state": "open", "labels": []}, {})
         with patch.object(broker, "allowed_repo", return_value=False) as allowed:
             with self.assertRaisesRegex(broker.Refused, "repository is not allow-listed") as refused:
-                self.service.handle(request.copy())
+                self.service.handle(request.copy(), peer_uid=os.getuid())
             self.assertEqual(refused.exception.status, 400)
             allowed.assert_called_once_with(repo)
             allowed.reset_mock()
@@ -146,13 +331,13 @@ class BrokerTest(unittest.TestCase):
             for malformed in ("yesvus/.", "yesvus/..", "yesvus/a/b", "other/ops", "yesvus/" + "a" * 101):
                 with self.subTest(repo=malformed):
                     with self.assertRaisesRegex(broker.Refused, "repository is not allow-listed") as refused:
-                        self.service.handle({**request, "repo": malformed})
+                        self.service.handle({**request, "repo": malformed}, peer_uid=os.getuid())
                     self.assertEqual(refused.exception.status, 400)
             allowed.assert_not_called()
             self.token.get.assert_not_called()
             self.sender.assert_not_called()
 
-            self.service.handle(request.copy())
+            self.service.handle(request.copy(), peer_uid=os.getuid())
             allowed.assert_called_once_with(repo)
             self.token.get.assert_called_once_with()
             self.sender.assert_called_once()
@@ -257,7 +442,7 @@ class BrokerTest(unittest.TestCase):
                 return b""
             return b""
 
-        with patch.object(broker, "git", side_effect=git):
+        with patch.object(broker, "git", side_effect=git), patch.object(broker, "check_pack_budget"):
             broker.push("yesvus/ops", BRANCH, HEAD, worktree, "main", FAKE)
 
         self.assertIn(["diff", "--no-renames", "--name-only", common + ".." + HEAD,
@@ -270,7 +455,7 @@ class BrokerTest(unittest.TestCase):
         for diff in (b".github/workflows/example.yml\n", b""):
             with patch.object(broker, "git", side_effect=[
                 b"/fake/objects\n", HEAD.encode(), b"", b"", HEAD.encode(), diff, b"", b"", b"",
-            ]) as git:
+            ]) as git, patch.object(broker, "check_pack_budget"):
                 if diff:
                     with self.assertRaisesRegex(broker.Refused, "workflow change needs Owner push"):
                         broker.push("yesvus/ops", BRANCH, HEAD, worktree, "main", FAKE)
@@ -308,7 +493,7 @@ class BrokerTest(unittest.TestCase):
                 return head.encode() if args[0] == "merge-base" else b""
             return real_git(args, cwd, env, timeout=timeout)
 
-        with patch.object(broker, "git", side_effect=passthrough):
+        with patch.object(broker, "git", side_effect=passthrough), patch.object(broker, "check_pack_budget"):
             broker.push("yesvus/ops", BRANCH, head, worktree, "main", FAKE)
         self.assertFalse(marker.exists())
 

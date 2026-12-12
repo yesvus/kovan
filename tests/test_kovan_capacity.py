@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from tools.kovan import capacity, jobs
+from tools.kovan import capacity, gates, jobs
 from tools.kovan.jobs import Batch
 from tools.kovan.routing import Refused
 
@@ -35,6 +35,10 @@ class CapacityTests(unittest.TestCase):
                            self.now - timedelta(minutes=1))
         self.select = self.enterContext(patch.object(
             Batch, "select_executor", return_value={"runner": "codex", "model": "fixture"},
+        ))
+        self.gates = self.enterContext(patch(
+            "tools.kovan.jobs.gates.check_dispatch_gates",
+            return_value=gates.WaitingHumanStatus(count=None, limit=15, notify=False),
         ))
         self.launch = self.enterContext(patch("tools.kovan.jobs.launch", return_value=123))
 

@@ -1,8 +1,8 @@
 """MCP transport for the batch-local dispatch service."""
 
+import argparse
 import builtins
 import os
-from datetime import datetime
 from functools import wraps
 
 from mcp.server import MCPServer
@@ -10,6 +10,14 @@ from mcp.server import MCPServer
 from .capacity import list_batch
 from .jobs import Batch
 from .routing import Refused
+
+DEFAULT_TRANSPORT = "stdio"
+# Bind loopback by default. Any other bind must be opted into explicitly through
+# KOVAN_MCP_HOST or --host so an accidental start never exposes the dispatch
+# tools on every interface.
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 8790
+SUPPORTED_TRANSPORTS = frozenset({"stdio", "streamable-http"})
 
 
 def create_server(batch):
@@ -80,15 +88,84 @@ def create_server(batch):
     return mcp
 
 
-def main():
-    check_in = os.environ.get("KOVAN_PLAN_STARTED_AT")
-    batch = Batch(
-        os.environ["KOVAN_BATCH_DIR"],
-        os.environ["KOVAN_PROMETHEUS_URL"],
-        os.environ["KOVAN_FIX_HELPER"],
-        datetime.fromisoformat(check_in) if check_in else None,
+def parse_transport(raw):
+    transport = (raw or "").strip()
+    if transport not in SUPPORTED_TRANSPORTS:
+        allowed = ", ".join(sorted(SUPPORTED_TRANSPORTS))
+        raise Refused(f"unsupported transport {raw!r}; expected one of: {allowed}")
+    return transport
+
+
+def parse_port(raw):
+    message = f"invalid port {raw!r}; expected an integer from 1 to 65535"
+    if isinstance(raw, bool):
+        raise Refused(message)
+    if isinstance(raw, int):
+        port = raw
+    elif isinstance(raw, str):
+        text = raw.strip()
+        if not text.isascii() or not text.isdigit():
+            raise Refused(message)
+        port = int(text)
+    else:
+        raise Refused(message)
+    if not 1 <= port <= 65535:
+        raise Refused(message)
+    return port
+
+
+def parse_host(raw):
+    host = (raw or "").strip()
+    if not host or any(ch.isspace() for ch in host):
+        raise Refused(f"invalid host {raw!r}")
+    return host
+
+
+def parse_args(argv=None, env=None):
+    environ = os.environ if env is None else env
+    parser = argparse.ArgumentParser(description="Run the Kovan MCP server.")
+    parser.add_argument(
+        "--transport",
+        default=environ.get("KOVAN_MCP_TRANSPORT", DEFAULT_TRANSPORT),
+        help=f"MCP transport: stdio or streamable-http (default: {DEFAULT_TRANSPORT})",
     )
-    create_server(batch).run(transport="stdio")
+    parser.add_argument(
+        "--host",
+        default=environ.get("KOVAN_MCP_HOST", DEFAULT_HOST),
+        help=f"HTTP bind host when using streamable-http (default: {DEFAULT_HOST})",
+    )
+    parser.add_argument(
+        "--port",
+        default=environ.get("KOVAN_MCP_PORT", str(DEFAULT_PORT)),
+        help=f"HTTP bind port when using streamable-http (default: {DEFAULT_PORT})",
+    )
+    args = parser.parse_args(argv)
+    return (
+        parse_transport(args.transport),
+        parse_host(args.host),
+        parse_port(args.port),
+    )
+
+
+def run_server(batch, *, transport=DEFAULT_TRANSPORT, host=DEFAULT_HOST, port=DEFAULT_PORT):
+    transport = parse_transport(transport)
+    server = create_server(batch)
+    if transport == "stdio":
+        return server.run(transport="stdio")
+    host = parse_host(host)
+    port = parse_port(port)
+    return server.run(transport="streamable-http", host=host, port=port)
+
+
+def main(argv=None, env=None):
+    environ = os.environ if env is None else env
+    transport, host, port = parse_args(argv, environ)
+    batch = Batch(
+        environ["KOVAN_BATCH_DIR"],
+        environ["KOVAN_PROMETHEUS_URL"],
+        environ["KOVAN_FIX_HELPER"],
+    )
+    run_server(batch, transport=transport, host=host, port=port)
 
 
 if __name__ == "__main__":

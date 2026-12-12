@@ -54,7 +54,7 @@ class NotifyOwnerTest(unittest.TestCase):
                     capture_output=True, text=True, env=env,
                 )
                 self.assertEqual(result.returncode, 2, result.stderr)
-                self.assertIn("ALERTMANAGER_URL is required", result.stderr)
+                self.assertEqual(result.stderr, "notify-owner: ALERTMANAGER_URL is required\n")
                 self.assertEqual(result.stdout, "")
 
     def test_dry_run_rejects_invalid_arguments(self):

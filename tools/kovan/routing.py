@@ -13,17 +13,34 @@ TABLE = json.loads(Path(__file__).with_name("routing.json").read_text())
 MODELS = TABLE["models"]
 RUNNERS = TABLE["runners"]
 EXTERNAL_RUNNERS = frozenset({"agy", "codex", "opencode"})
+QUOTA_RUNNERS = {
+    **RUNNERS,
+    "opencode": {"provider": "opencode", "windows": ["five_hour", "weekly", "monthly"]},
+}
 
 # Providers that use the roster quota gate: block at 95 % weekly and above 85 %
 # five-hour. Other providers keep the older 80 % rule.
 ROSTER_GATE = {
     "codex": {"five_hour": 85, "weekly": 95},
     "antigravity": {"five_hour": 85, "weekly": 95},
+    "opencode": {"five_hour": 85, "weekly": 95, "monthly": 95},
 }
 
 
 class Refused(ValueError):
     """A request cannot be carried out under the dispatch rules."""
+
+
+UNROUTED_MODEL_PREFIX = "gemini-4-carbon"
+
+
+def check_model_allowed(model_name):
+    """Refuse models explicitly excluded from routing (matching dispatch-job.sh)."""
+    if not isinstance(model_name, str):
+        return
+    normalized = model_name.strip().lower().rsplit("/", 1)[-1]
+    if normalized == UNROUTED_MODEL_PREFIX or normalized.startswith(f"{UNROUTED_MODEL_PREFIX}-"):
+        raise Refused(f"model is not routed: {UNROUTED_MODEL_PREFIX}")
 
 
 def prometheus_query(prometheus_url, expression, result_type, **params):
@@ -68,13 +85,13 @@ def quota(prometheus_url):
 
 
 def quota_block(model, usage):
-    runner = RUNNERS[model["runner"]]
+    runner = QUOTA_RUNNERS[model["runner"]]
     provider = runner["provider"]
     if provider is None:
         return None
-    five_hour, weekly = runner["windows"]
+    five_hour, weekly, *monthly_windows = runner["windows"]
     windows = usage.get(provider, {})
-    if five_hour not in windows or weekly not in windows:
+    if any(window not in windows for window in runner["windows"]):
         return f"{provider} quota is incomplete"
     limits = ROSTER_GATE.get(provider)
     if limits is None:
@@ -86,9 +103,10 @@ def quota_block(model, usage):
         return None
     if windows[five_hour] > limits["five_hour"]:
         return f"{provider} {five_hour} is above {limits['five_hour']}%"
-    ceiling = limits["weekly"]
-    if windows[weekly] >= ceiling:
-        return f"{provider} {weekly} is at or above {ceiling}%"
+    for window, limit in zip([weekly, *monthly_windows], ["weekly", "monthly"]):
+        ceiling = limits[limit]
+        if windows[window] >= ceiling:
+            return f"{provider} {window} is at or above {ceiling}%"
     return None
 
 
@@ -118,6 +136,7 @@ def route(task_class, quota):
         model = MODELS[candidate]
         reason = quota_block(model, quota)
         if reason is None:
+            check_model_allowed(model["model"])
             return {**model, "reason": "; ".join(blocked) if blocked else "roster first choice"}
         blocked.append(reason)
     if not blocked:
@@ -128,6 +147,7 @@ def route(task_class, quota):
 def override(task_class, model_name, reason, usage):
     if not reason or not reason.strip():
         raise Refused("a model override requires a reason")
+    check_model_allowed(model_name)
     model = next((entry for entry in MODELS.values() if entry["model"] == model_name), None)
     if model is None or model["runner"] not in EXTERNAL_RUNNERS:
         raise Refused("override must name an external model in the routing table")

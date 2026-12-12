@@ -1,0 +1,41 @@
+{
+  "board": {
+    "id": "project",
+    "owner_id": "owner",
+    "fields": {"Status": {"id": "field-0", "options": [{"name": "Triage", "id": "option-0-0"}, {"name": "Backlog", "id": "option-0-1"}, {"name": "In review", "id": "option-0-2"}, {"name": "In progress", "id": "option-0-3"}, {"name": "Waiting Human", "id": "option-0-4"}, {"name": "Done", "id": "option-0-5"}]}, "Human step": {"id": "field-1", "options": [{"name": "Decision", "id": "option-1-0"}, {"name": "Merge", "id": "option-1-1"}]}},
+    "cards": {
+      "I1": {"id": "card-I1", "target": "yesvus/ops#1", "isArchived": false, "status": "In review", "human_step": null, "assignees": []},
+      "I2": {"id": "card-I2", "target": "yesvus/kule#2", "isArchived": false, "status": "In progress", "human_step": null, "assignees": []},
+      "I3": {"id": "card-I3", "target": "yesvus/ops#3", "isArchived": false, "status": "Triage", "human_step": null, "assignees": []},
+      "I4": {"id": "card-I4", "target": "yesvus/ops#4", "isArchived": false, "status": "Done", "human_step": null, "assignees": []},
+      "I5": {"id": "card-I5", "target": "yesvus/ops#5", "isArchived": false, "status": null, "human_step": null, "assignees": []},
+      "I6": {"id": "card-I6", "target": "yesvus/ops#6", "isArchived": false, "status": "Waiting Human", "human_step": null, "assignees": []},
+      "I7": {"id": "card-I7", "target": "yesvus/ops#7", "isArchived": false, "status": "In review", "human_step": null, "assignees": []},
+      "P3": {"id": "card-P3", "target": "yesvus/ops#13", "isArchived": false, "status": "In review", "human_step": null, "assignees": ["yesvus"], "state": "OPEN"},
+      "P4": {"id": "card-P4", "target": "yesvus/ops#14", "isArchived": false, "status": "In review", "human_step": null, "assignees": [], "state": "OPEN"},
+      "P5": {"id": "card-P5", "target": "yesvus/ops#15", "isArchived": false, "status": null, "human_step": null, "assignees": [], "state": "OPEN"},
+      "P6": {"id": "card-P6", "target": "yesvus/ops#16", "isArchived": false, "status": "Triage", "human_step": null, "assignees": [], "state": "OPEN"},
+      "P7": {"id": "card-P7", "target": "yesvus/ops#17", "isArchived": false, "status": "Done", "human_step": null, "assignees": [], "state": "OPEN"},
+      "P8": {"id": "card-P8", "target": "yesvus/ops#18", "isArchived": false, "status": "In review", "human_step": null, "assignees": [], "state": "OPEN"}
+    }
+  },
+  "prs": [
+    {"id": "P1", "number": 11, "projectItems": {"nodes": [{"project": {"number": 3}}]}, "repository": {"nameWithOwner": "yesvus/ops"}, "isDraft": true, "body": "Refs yesvus/kule#2\nRefs #3\nCloses #4\nRefs #7", "closing": [{"id": "I1", "number": 1, "repository": {"nameWithOwner": "yesvus/ops"}, "subIssues": {"totalCount": 0}}], "assignees": [], "labels": [], "headRefOid": "abcdef1234567890abcdef1234567890abcdef12", "mergeStateStatus": "CLEAN", "committedAt": "2026-12-05T05:00:00Z", "updatedAt": "2026-12-05T05:00:00Z"},
+    {"id": "P2", "number": 12, "repository": {"nameWithOwner": "yesvus/ops"}, "isDraft": false, "body": "## Owner action\nReviewed head: abcdef1\n", "closing": [], "assignees": [], "labels": [], "headRefOid": "abcdef1234567890abcdef1234567890abcdef12", "mergeStateStatus": "CLEAN", "committedAt": "2026-12-05T05:00:00Z", "updatedAt": "2026-12-05T05:00:00Z", "reviews": [{"author": {"login": "yesvus-titiz[bot]"}, "commit": {"oid": "abcdef1234567890abcdef1234567890abcdef12"}, "state": "COMMENTED", "body": "**Verdict: LGTM**"}], "reviewThreads": [], "checks": [{"isRequired": true, "status": "COMPLETED", "conclusion": "SUCCESS"}, {"isRequired": false, "state": "FAILURE"}], "files": [{"path": "decisions/example.md"}]},
+    {"id": "P3", "number": 13, "repository": {"nameWithOwner": "yesvus/ops"}, "isDraft": false, "body": "## Owner action\nReviewed head: abcdef1\n", "closing": [], "assignees": ["yesvus"], "labels": [{"name": "risk:critical"}], "headRefOid": "abcdef1234567890abcdef1234567890abcdef12", "mergeStateStatus": "CLEAN", "committedAt": "2026-12-05T05:00:00Z", "updatedAt": "2026-12-05T05:00:00Z", "reviews": [{"author": {"login": "yesvus-titiz[bot]"}, "commit": {"oid": "abcdef1234567890abcdef1234567890abcdef12"}, "state": "COMMENTED", "body": "**Verdict: LGTM**"}], "reviewThreads": [], "checks": [{"isRequired": true, "status": "COMPLETED", "conclusion": "SUCCESS"}, {"isRequired": false, "state": "FAILURE"}]},
+    {"id": "P4", "number": 14, "repository": {"nameWithOwner": "yesvus/ops"}, "isDraft": false, "body": "## Owner action\nReviewed head: abcdef1\n", "closing": [], "assignees": [], "labels": [], "headRefOid": "abcdef1234567890abcdef1234567890abcdef12", "mergeStateStatus": "CLEAN", "committedAt": "2026-12-05T05:00:00Z", "updatedAt": "2026-12-05T05:00:00Z", "reviews": [{"author": {"login": "yesvus-titiz[bot]"}, "commit": {"oid": "abcdef1234567890abcdef1234567890abcdef12"}, "state": "COMMENTED", "body": "**Verdict: LGTM**"}], "reviewThreads": [], "checks": [{"isRequired": true, "state": "PENDING"}], "files": [{"path": ".github/workflows/check.yml"}]},
+    {"id": "P5", "number": 15, "repository": {"nameWithOwner": "yesvus/ops"}, "isDraft": true, "body": "", "closing": [], "assignees": [], "labels": [], "headRefOid": "abcdef1234567890abcdef1234567890abcdef12", "mergeStateStatus": "CLEAN", "committedAt": "2026-12-05T05:00:00Z", "updatedAt": "2026-12-05T05:00:00Z"},
+    {"id": "P6", "number": 16, "repository": {"nameWithOwner": "yesvus/ops"}, "isDraft": false, "body": "## Owner action\nReviewed head: abcdef1\n", "closing": [], "assignees": [], "labels": [], "headRefOid": "abcdef1234567890abcdef1234567890abcdef12", "mergeStateStatus": "CLEAN", "committedAt": "2026-12-05T05:00:00Z", "updatedAt": "2026-12-05T05:00:00Z", "reviews": [{"author": {"login": "yesvus-titiz[bot]"}, "commit": {"oid": "abcdef1234567890abcdef1234567890abcdef12"}, "state": "COMMENTED", "body": "**Verdict: LGTM**"}], "reviewThreads": [], "checks": [{"isRequired": true, "status": "COMPLETED", "conclusion": "SUCCESS"}, {"isRequired": false, "state": "FAILURE"}], "files": [{"path": "AGENTS.md"}]},
+    {"id": "P7", "number": 17, "repository": {"nameWithOwner": "yesvus/ops"}, "isDraft": false, "body": "## Owner action\nReviewed head: abcdef1\n", "closing": [], "assignees": [], "labels": [], "headRefOid": "abcdef1234567890abcdef1234567890abcdef12", "mergeStateStatus": "CLEAN", "committedAt": "2026-12-05T05:00:00Z", "updatedAt": "2026-12-05T05:00:00Z", "reviews": [{"author": {"login": "yesvus-titiz[bot]"}, "commit": {"oid": "abcdef1234567890abcdef1234567890abcdef12"}, "state": "COMMENTED", "body": "**Verdict: LGTM**"}], "reviewThreads": [], "checks": [{"isRequired": true, "status": "COMPLETED", "conclusion": "SUCCESS"}, {"isRequired": false, "state": "FAILURE"}], "files": [{"path": "CLAUDE.md"}]},
+    {"id": "P8", "number": 18, "repository": {"nameWithOwner": "yesvus/ops"}, "isDraft": false, "body": "## Owner action\n- [ ] before merge: Confirm scope\nReviewed head: abcdef1\n\n## Summary\nExample", "closing": [], "assignees": [], "labels": [], "headRefOid": "abcdef1234567890abcdef1234567890abcdef12", "mergeStateStatus": "CLEAN", "committedAt": "2026-12-05T05:00:00Z", "updatedAt": "2026-12-05T05:00:00Z", "reviews": [{"author": {"login": "yesvus-titiz[bot]"}, "commit": {"oid": "abcdef1234567890abcdef1234567890abcdef12"}, "state": "COMMENTED", "body": "**Verdict: LGTM**"}], "reviewThreads": [], "checks": [{"isRequired": true, "status": "COMPLETED", "conclusion": "SUCCESS"}, {"isRequired": false, "state": "FAILURE"}]}
+  ],
+  "issues": [
+    {"id": "I1", "number": 1, "repository": {"nameWithOwner": "yesvus/ops"}, "subIssues": {"totalCount": 0}},
+    {"id": "I2", "number": 2, "repository": {"nameWithOwner": "yesvus/kule"}, "subIssues": {"totalCount": 1}},
+    {"id": "I3", "number": 3, "repository": {"nameWithOwner": "yesvus/ops"}, "subIssues": {"totalCount": 0}},
+    {"id": "I4", "number": 4, "repository": {"nameWithOwner": "yesvus/ops"}, "subIssues": {"totalCount": 0}},
+    {"id": "I5", "number": 5, "repository": {"nameWithOwner": "yesvus/ops"}, "subIssues": {"totalCount": 0}},
+    {"id": "I6", "number": 6, "repository": {"nameWithOwner": "yesvus/ops"}, "subIssues": {"totalCount": 0}},
+    {"id": "I7", "number": 7, "repository": {"nameWithOwner": "yesvus/ops"}, "subIssues": {"totalCount": 0}}
+  ]
+}
