@@ -194,9 +194,6 @@ swap_board_cards() {
     board_swap_failed="project lookup"
     return 1
   fi
-  if [[ -z "$board_item" && -n "${reuse_number:-}" ]]; then
-    issue_item_removed=1
-  fi
   if ! draft_item=$(add_board_pr); then
     board_swap_failed="add"
     return 1
@@ -205,24 +202,22 @@ swap_board_cards() {
     board_swap_failed="status write"
     return 1
   fi
-  # A failed response may still have removed an existing card.
-  [[ -z "$board_item" ]] || issue_item_removed=1
-  if [[ -n "$board_item" ]] && ! remove_board_item "$board_item"; then
-    board_swap_failed="remove"
-    return 1
-  fi
 }
 
 restore_board_cards() {
-  local restored_item=$board_item issue_node
-  if (( issue_item_removed )); then
+  local issue_node
+  # A draft created by an older dispatcher may have lost its issue card.
+  if [[ -z "$board_item" && -n "${reuse_number:-}" && "$board_lookup_failed" == 0 ]]; then
     issue_node=$(gh api "$issue_api" --jq 'select(.state == "open") | .node_id' 2>> "$d/report.log") &&
-      [[ -n "$issue_node" ]] && restored_item=$(add_board_item "$issue_node") || return 1
+      [[ -n "$issue_node" ]] && board_item=$(add_board_item "$issue_node") || return 1
   fi
-  if [[ -n "$restored_item" ]]; then
-    write_board_status Todo "$restored_item" || return 1
+  if [[ -n "$board_item" ]]; then
+    write_board_status Todo "$board_item" || return 1
   fi
-  [[ -z "$draft_item" ]] || remove_board_item "$draft_item"
+  if [[ -n "$draft_item" ]]; then
+    remove_board_item "$draft_item" || return 1
+    draft_item=
+  fi
 }
 
 close_draft() {
