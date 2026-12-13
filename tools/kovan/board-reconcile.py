@@ -189,24 +189,36 @@ def plan(board, prs, issues):
                             Action("MOVE", key(pr), cid, initial_status(pr))])
             statuses[cid] = initial_status(pr)
 
-    linked = set()
-    for pr in open_prs:
-        if cards.get(pr["id"], {}).get("isArchived"):
+    open_links, finished_links = set(), set()
+    for pr in prs:
+        card = cards.get(pr["id"], {})
+        if card.get("isArchived"):
             continue
-        linked.update(key(issue) for issue in pr["closing"])
-        for match in REFERENCE.finditer(markdown(pr["body"])):
+        if pr["id"] in closed_prs:
+            # A PR already reconciled to Done must not affect a later dispatch.
+            if card.get("status") == DONE:
+                continue
+            links = finished_links
+        else:
+            links = open_links
+        links.update(key(issue) for issue in pr.get("closing", []))
+        for match in REFERENCE.finditer(markdown(pr.get("body") or "")):
             repo = match["repo"] or pr["repository"]["nameWithOwner"]
-            linked.add(f"{repo.lower()}#{match['number']}")
+            links.add(f"{repo.lower()}#{match['number']}")
     core_issues = [issue for issue in issues if is_core_issue(issue)]
     for issue in core_issues:
-        cid = issue["id"]
-        if statuses[cid] in ACTIVE and key(issue) in linked and not cards[cid]["isArchived"]:
-            if issue["subIssues"]["totalCount"]:
-                actions.append(Action("MOVE", key(issue), cid, "Backlog"))
-                statuses[cid] = "Backlog"
-            else:
-                actions.append(Action("REMOVE", key(issue), cid))
-                del statuses[cid]
+        cid, target = issue["id"], key(issue)
+        if statuses[cid] not in ACTIVE or cards[cid]["isArchived"]:
+            continue
+        if target in open_links:
+            desired = "In review"
+        elif target in finished_links:
+            desired = DONE if issue.get("state") == "CLOSED" else "Backlog"
+        else:
+            continue
+        if statuses[cid] != desired:
+            actions.append(Action("MOVE", target, cid, desired))
+            statuses[cid] = desired
 
     for pr in open_prs:
         cid = pr["id"]
@@ -266,9 +278,6 @@ def report(board, prs, issues, actions, now):
     pr_assignees = {pr["id"]: pr["assignees"] for pr in prs}
     for action in actions:
         kind, target, cid, value = action
-        if kind == "REMOVE":
-            del cards[cid]
-            continue
         card = cards.setdefault(cid, {"target": target, "assignees": pr_assignees.get(cid, [])})
         if kind == "MOVE":
             card["status"] = value
@@ -387,8 +396,8 @@ def fetch_board():
         status: fieldValueByName(name: "Status") {{ ... on ProjectV2ItemFieldSingleSelectValue {{ name }} }}
         step: fieldValueByName(name: "Human step") {{ ... on ProjectV2ItemFieldSingleSelectValue {{ name }} }}
         content {{
-          ... on Issue {{ {IDENTITY} {ASSIGNEES} subIssues(first: 1) {{ totalCount }} }}
-          ... on PullRequest {{ {IDENTITY} {ASSIGNEES} state }}
+          ... on Issue {{ {IDENTITY} {ASSIGNEES} issueState: state subIssues(first: 1) {{ totalCount }} }}
+          ... on PullRequest {{ {IDENTITY} {ASSIGNEES} state body }}
           ... on DraftIssue {{ id title {ASSIGNEES} }}
         }}
     """):
@@ -403,7 +412,9 @@ def fetch_board():
             "state": content.get("state"),
         }
         if "subIssues" in content:
-            issues.append(content)
+            issues.append(dict(content, state=content["issueState"]))
+        elif cards[cid]["state"] in CLOSED_STATES and not item["isArchived"] and cards[cid]["status"] != DONE:
+            cards[cid]["pr"] = content
     return {"id": project, "owner_id": metadata["id"], "fields": fields, "cards": cards}, issues
 
 
@@ -470,6 +481,13 @@ def discover_repos():
 
 def fetch_prs(board, repos):
     prs = []
+    for card in board["cards"].values():
+        if "pr" not in card:
+            continue
+        pr = dict(card["pr"], assignees=card["assignees"])
+        pr["closing"] = list(connection(f"{key(pr)} closing issues", pr["id"], "PullRequest",
+                                        "closingIssuesReferences", IDENTITY))
+        prs.append(pr)
     for repo in repos:
         repository = graphql(f"look up {OWNER}/{repo}", """query($name: String!) {
           repository(owner: "yesvus", name: $name) { id }
@@ -524,9 +542,6 @@ def apply(board, actions):
             result = mutate(action, "addProjectV2ItemById", "item { id }",
                             projectId=project, contentId=cid)
             item_ids[cid] = result["item"]["id"]
-        elif kind == "REMOVE":
-            mutate(action, "deleteProjectV2Item", "deletedItemId",
-                   projectId=project, itemId=item_ids[cid])
         elif kind == "ASSIGN":
             mutate(action, "addAssigneesToAssignable", "assignable { __typename }",
                    assignableId=cid, assigneeIds=[board["owner_id"]])

@@ -61,7 +61,7 @@ started_at=$(date -u +%FT%TZ)
 release_claim=0 owns_label=0 restore_status= native_status_writable=1
 board_item= board_lookup_failed=0
 draft_mode=0 draft_number= draft_node= draft_item= draft_active=0
-issue_item_removed=0 reuse_number=
+reuse_number=
 initial_plan="chore: initial plan for #$issue"
 
 pgit() { git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"; }
@@ -605,7 +605,7 @@ if (( draft_mode )); then
       fail pr "$?" "$pr_log"
     [[ -n "$draft_node" && "$draft_node" != null ]] || fail pr 1 "$pr_log"
   fi
-  swap_board_cards || st "WARN failed to swap Project 5 issue and PR cards (${board_swap_failed:-unknown})"
+  swap_board_cards || st "WARN failed to prepare Project 5 PR card (${board_swap_failed:-unknown})"
 fi
 worker_started_at=$(date -u +%FT%T.%NZ)
 start_class=
@@ -775,6 +775,7 @@ else
       >> "$d/report.log" 2>&1 || st "WARN risk floor comment failed"
   fi
 fi
+issue_in_review=0
 if (( draft_mode )); then
   ready_draft || fail pr "$?" "$pr_log"
   draft_active=0
@@ -782,14 +783,21 @@ if (( draft_mode )); then
   if [[ -n "$draft_item" ]]; then
     write_board_status "In review" "$draft_item" || st "WARN failed to move PR card to In review"
   fi
-elif set_issue_status "In review"; then
-  # The status now marks the open PR, so the legacy claim label is redundant.
-  # Without that status the label is the only claim marker and must stay.
-  if (( owns_label )); then
-    github label-remove json "number=$issue" label=in-progress -- \
-      gh api -X DELETE "$issue_api/labels/in-progress" >> "$d/report.log" 2>&1 ||
-      st "WARN label removal failed"
+  if [[ -n "$board_item" ]]; then
+    if write_board_status "In review" "$board_item"; then
+      issue_in_review=1
+    else
+      st "WARN failed to move issue card to In review"
+    fi
   fi
+elif set_issue_status "In review"; then
+  issue_in_review=1
+fi
+if (( issue_in_review && owns_label )); then
+  # The board or native status takes over from the legacy claim label.
+  github label-remove json "number=$issue" label=in-progress -- \
+    gh api -X DELETE "$issue_api/labels/in-progress" >> "$d/report.log" 2>&1 ||
+    st "WARN label removal failed"
 fi
 st "DONE pr=$url Review: Titiz on the PR."
 record pr pr "$url" "$after" || st "WARN outcome record failed"

@@ -71,9 +71,6 @@ if tool == "gh":
             item = next(a.split("=", 1)[1] for a in args if a.startswith("item="))
             payload = {"updateProjectV2ItemFieldValue": {"projectV2Item": {"id": item}}}
         elif "deleteProjectV2Item" in query:
-            if os.environ["RESTORE_STATE"] == "board-remove-error":
-                print("gh: Resource not accessible by personal access token", file=sys.stderr)
-                sys.exit(1)
             item = next(a.split("=", 1)[1] for a in args if a.startswith("item="))
             payload = {"deleteProjectV2Item": {"deletedItemId": item}}
         elif "markPullRequestReadyForReview" in query:
@@ -138,16 +135,18 @@ class KovanDraftPRTests(KovanRunJobMixin):
         result, row = self.launch("success")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(row["outcome"], "pr")
+        self.assert_issue_card_retained()
         indices = [
             self.call_index("commit", "chore: initial plan for #2045"),
             self.call_index("pr", "create", "--draft"),
             self.call_index("content=pr-node"),
             self.call_index("item=pr-card", "option=progress"),
-            self.call_index("item=issue-card"),
             self.call_index("codex"),
             self.call_index("api", "-X", "PATCH", "repos/yesvus/ops/pulls/42"),
             self.call_index("id=pr-node"),
             self.call_index("item=pr-card", "option=review"),
+            self.call_index("item=issue-card", "option=review"),
+            self.call_index("-X", "DELETE", "repos/yesvus/ops/issues/2045/labels/in-progress"),
         ]
         self.assertEqual(indices, sorted(set(indices)))
         self.assertFalse(any(
@@ -156,7 +155,13 @@ class KovanDraftPRTests(KovanRunJobMixin):
         ))
         self.assertFalse(any(call[:3] == ["gh", "pr", "edit"] for call in self.last_calls))
 
-    def test_worker_failure_and_no_commit_restore_the_issue_card(self):
+    def assert_issue_card_retained(self):
+        self.assertFalse(any(
+            "deleteProjectV2Item" in call[-1] and "item=issue-card" in call
+            for call in self.last_calls
+        ))
+
+    def test_worker_failure_and_no_commit_restore_the_existing_issue_card(self):
         for case, rc in (("author", 17), ("no_commit", 0)):
             with self.subTest(case=case):
                 result, row = self.launch(case)
@@ -164,11 +169,14 @@ class KovanDraftPRTests(KovanRunJobMixin):
                 self.assertEqual(row["outcome"], "failed" if rc else "no_change")
                 self.assertLess(
                     self.call_index("api", "-X", "PATCH", "repos/yesvus/ops/pulls/42", "-f", "state=closed"),
-                    self.call_index("content=issue-node"),
+                    self.call_index("item=issue-card", "option=todo"),
                 )
                 removal = next(i for i, call in enumerate(self.last_calls)
                                if "deleteProjectV2Item" in call[-1] and "item=pr-card" in call)
-                self.assertLess(self.call_index("item=restored-issue", "option=todo"), removal)
+                self.assertLess(self.call_index("item=issue-card", "option=todo"), removal)
+                self.assertFalse(any("addProjectV2ItemById" in call[-1] and "content=issue-node" in call
+                                     for call in self.last_calls))
+                self.assert_issue_card_retained()
                 self.call_index("-X", "DELETE", "repos/yesvus/ops/issues/2045/labels/in-progress")
                 self.assertFalse(any("id=pr-node" in call for call in self.last_calls))
 
@@ -224,7 +232,7 @@ class KovanDraftPRTests(KovanRunJobMixin):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(row["outcome"], "pr")
                 self.assertFalse(any(
-                    line.endswith("WARN failed to swap Project 5 issue and PR cards")
+                    "WARN failed to prepare Project 5 PR card" in line
                     for line in self.last_status.splitlines()
                 ), self.last_status)
                 add = next(i for i, call in enumerate(self.last_calls)
@@ -232,18 +240,17 @@ class KovanDraftPRTests(KovanRunJobMixin):
                 lookup = next(i for i, call in enumerate(self.last_calls)
                               if "projectItems(first: 100)" in " ".join(call))
                 status = self.call_index("item=pr-card", "option=progress")
-                removal = next(i for i, call in enumerate(self.last_calls)
-                               if "deleteProjectV2Item" in call[-1] and "item=issue-card" in call)
                 self.assertLess(add, lookup)
                 self.assertLess(lookup, status)
-                self.assertLess(status, removal)
+                self.assertLess(status, self.call_index("item=issue-card", "option=review"))
+                self.assert_issue_card_retained()
 
     def test_failed_add_keeps_issue_card_when_lookup_finds_no_card(self):
         result, row = self.launch("success", restore_state="board-add-error")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(row["outcome"], "pr")
         self.assertTrue(any(
-            line.endswith("WARN failed to swap Project 5 issue and PR cards (add)")
+            line.endswith("WARN failed to prepare Project 5 PR card (add)")
             for line in self.last_status.splitlines()
         ), self.last_status)
         self.assertTrue(any("projectItems(first: 100)" in " ".join(call)
@@ -258,7 +265,7 @@ class KovanDraftPRTests(KovanRunJobMixin):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(row["outcome"], "pr")
         self.assertTrue(any(
-            line.endswith("WARN failed to swap Project 5 issue and PR cards (add)")
+            line.endswith("WARN failed to prepare Project 5 PR card (add)")
             for line in self.last_status.splitlines()
         ), self.last_status)
         self.assertTrue(any("projectItems(first: 100)" in " ".join(call)
@@ -272,9 +279,10 @@ class KovanDraftPRTests(KovanRunJobMixin):
         result, row = self.launch("success", restore_state="board-error")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(row["outcome"], "pr")
-        self.assertFalse(any("item=issue-card" in call for call in self.last_calls))
+        self.call_index("item=issue-card", "option=review")
+        self.assert_issue_card_retained()
         self.assertTrue(any(
-            line.endswith("WARN failed to swap Project 5 issue and PR cards (status write)")
+            line.endswith("WARN failed to prepare Project 5 PR card (status write)")
             for line in self.last_status.splitlines()
         ), self.last_status)
         self.call_index("id=pr-node")
@@ -284,16 +292,18 @@ class KovanDraftPRTests(KovanRunJobMixin):
             ("board-project-error", "project lookup"),
             ("board-add-error", "add"),
             ("board-error", "status write"),
-            ("board-remove-error", "remove"),
         ):
             with self.subTest(step=step):
                 result, row = self.launch("success", restore_state=state)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(row["outcome"], "pr")
                 self.assertTrue(any(
-                    line.endswith(f"WARN failed to swap Project 5 issue and PR cards ({step})")
+                    line.endswith(f"WARN failed to prepare Project 5 PR card ({step})")
                     for line in self.last_status.splitlines()
                 ), self.last_status)
+                self.assert_issue_card_retained()
+                if state != "board-project-error":
+                    self.call_index("item=issue-card", "option=review")
 
     def test_finish_never_calls_gh_pr_edit_and_fails_stage_pr_on_patch_error(self):
         result, row = self.launch("pr_patch_failed")

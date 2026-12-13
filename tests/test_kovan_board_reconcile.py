@@ -25,14 +25,16 @@ class BoardReconcileTest(unittest.TestCase):
         self.board, self.prs, self.issues = (fixture[key] for key in ("board", "prs", "issues"))
 
     def test_plan_and_protected_cards(self):
+        for cid in ("I1", "I7"):
+            self.board["cards"][cid]["status"] = "In progress"
         self.assertEqual(reconcile.plan(self.board, self.prs, self.issues), [
             ("ADD", "yesvus/ops#11", "P1", ""),
             ("MOVE", "yesvus/ops#11", "P1", "In progress"),
             ("ADD", "yesvus/ops#12", "P2", ""),
             ("MOVE", "yesvus/ops#12", "P2", "In review"),
-            ("REMOVE", "yesvus/ops#1", "I1", ""),
-            ("MOVE", "yesvus/kule#2", "I2", "Backlog"),
-            ("REMOVE", "yesvus/ops#7", "I7", ""),
+            ("MOVE", "yesvus/ops#1", "I1", "In review"),
+            ("MOVE", "yesvus/kule#2", "I2", "In review"),
+            ("MOVE", "yesvus/ops#7", "I7", "In review"),
             ("ASSIGN", "yesvus/ops#12", "P2", "yesvus"),
             ("FIELD", "yesvus/ops#12", "P2", "Merge"),
             ("MOVE", "yesvus/ops#12", "P2", "Waiting Human"),
@@ -232,9 +234,7 @@ class BoardReconcileTest(unittest.TestCase):
                     cards[cid]["assignees"] = [u for u in cards[cid]["assignees"] if u != "yesvus"]
                 return {"removeAssigneesFromAssignable": {}}
             cid = input["itemId"].removeprefix("card-")
-            if "deleteProjectV2Item" in query:
-                del cards[cid]
-                return {"deleteProjectV2Item": {}}
+            self.assertIn("updateProjectV2ItemFieldValue", query)
             field_name, field = next((name, field) for name, field in self.board["fields"].items()
                                      if field["id"] == input["fieldId"])
             value = next(option["name"] for option in field["options"]
@@ -244,8 +244,8 @@ class BoardReconcileTest(unittest.TestCase):
 
         with patch.object(reconcile, "graphql", side_effect=write):
             reconcile.apply(self.board, actions)
-        self.assertEqual(reconcile.plan(self.board, self.prs,
-                                       [issue for issue in self.issues if issue["id"] in cards]), [])
+        self.assertTrue(all(issue["id"] in cards for issue in self.issues))
+        self.assertEqual(reconcile.plan(self.board, self.prs, self.issues), [])
 
     def test_dry_run_only_calls_gh_with_queries(self):
         def read(cmd, *, input=None, **kwargs):
@@ -428,6 +428,53 @@ class BoardReconcileTest(unittest.TestCase):
             ("MOVE", "yesvus/ops#13", "P3", "In progress"),
             ("UNASSIGN", "yesvus/ops#13", "P3", "yesvus"),
         ])
+
+    def test_finished_pr_updates_retained_issue_card(self):
+        fields = [dict(field, name=name) for name, field in self.board["fields"].items()]
+        for pr_state, issue_state, expected in (
+            ("MERGED", "OPEN", "Backlog"),
+            ("MERGED", "CLOSED", "Done"),
+            ("CLOSED", "OPEN", "Backlog"),
+        ):
+            with self.subTest(pr_state=pr_state, issue_state=issue_state):
+                issue = dict(self.issues[0], issueState=issue_state)
+                pr = dict(self.prs[4], state=pr_state, body="Refs #1", assignees={"nodes": []})
+                items = [
+                    dict(id=f"card-{content['id']}", content=content, isArchived=False,
+                         status={"name": "In review"}, step=None)
+                    for content in (issue, pr)
+                ]
+
+                def read(_, __, ___, field, selection):
+                    if field == "fields":
+                        return fields
+                    if field == "items":
+                        self.assertIn("issueState: state", selection)
+                        self.assertIn("state body", selection)
+                        return items
+                    self.assertEqual(field, "closingIssuesReferences")
+                    return []
+
+                metadata = {"user": {"id": "owner", "projectV2": {"id": "project"}}}
+                with (patch.object(reconcile, "graphql", return_value=metadata),
+                      patch.object(reconcile, "connection", side_effect=read) as connection):
+                    board, issues = reconcile.fetch_board()
+                    prs = reconcile.fetch_prs(board, [])
+                self.assertEqual(connection.call_count, 3)
+                connection.assert_called_with("yesvus/ops#15 closing issues", "P5",
+                                              "PullRequest", "closingIssuesReferences",
+                                              reconcile.IDENTITY)
+                self.assertEqual(reconcile.plan(board, prs, issues), [
+                    ("MOVE", "yesvus/ops#1", "I1", expected),
+                    ("MOVE", "yesvus/ops#15", "P5", "Done"),
+                ])
+                open_pr = dict(self.prs[4], state="OPEN", body="Refs #1", assignees=[])
+                open_pr.update(id="replacement", number=25)
+                self.assertEqual(reconcile.plan(board, [*prs, open_pr], issues), [
+                    ("ADD", "yesvus/ops#25", "replacement", ""),
+                    ("MOVE", "yesvus/ops#25", "replacement", "In progress"),
+                    ("MOVE", "yesvus/ops#15", "P5", "Done"),
+                ])
 
     def test_merged_and_closed_pr_cards_move_to_done_and_unassign(self):
         self.board["cards"]["P9"] = {
