@@ -189,7 +189,8 @@ def plan(board, prs, issues):
                             Action("MOVE", key(pr), cid, initial_status(pr))])
             statuses[cid] = initial_status(pr)
 
-    open_links, finished_links = set(), set()
+    # Ready PRs take precedence over drafts, and open PRs over finished ones.
+    linked_issues = {status: set() for status in ("In review", "In progress", "Backlog", "Todo")}
     for pr in prs:
         card = cards.get(pr["id"], {})
         if card.get("isArchived"):
@@ -198,9 +199,10 @@ def plan(board, prs, issues):
             # A PR already reconciled to Done must not affect a later dispatch.
             if card.get("status") == DONE:
                 continue
-            links = finished_links
+            desired = "Backlog" if pr["state"] == "MERGED" else "Todo"
         else:
-            links = open_links
+            desired = initial_status(pr)
+        links = linked_issues[desired]
         links.update(key(issue) for issue in pr.get("closing", []))
         for match in REFERENCE.finditer(markdown(pr.get("body") or "")):
             repo = match["repo"] or pr["repository"]["nameWithOwner"]
@@ -208,15 +210,11 @@ def plan(board, prs, issues):
     core_issues = [issue for issue in issues if is_core_issue(issue)]
     for issue in core_issues:
         cid, target = issue["id"], key(issue)
-        if statuses[cid] not in ACTIVE or cards[cid]["isArchived"]:
+        card = cards[cid]
+        if statuses[cid] not in ACTIVE or card["isArchived"] or card.get("state") == "CLOSED":
             continue
-        if target in open_links:
-            desired = "In review"
-        elif target in finished_links:
-            desired = DONE if issue.get("state") == "CLOSED" else "Backlog"
-        else:
-            continue
-        if statuses[cid] != desired:
+        desired = next((status for status, links in linked_issues.items() if target in links), None)
+        if desired is not None and statuses[cid] != desired:
             actions.append(Action("MOVE", target, cid, desired))
             statuses[cid] = desired
 
@@ -409,7 +407,7 @@ def fetch_board():
             "status": (item["status"] or {}).get("name"),
             "human_step": (item["step"] or {}).get("name"),
             "assignees": assignees(content),
-            "state": content.get("state"),
+            "state": content.get("issueState") if "subIssues" in content else content.get("state"),
         }
         if "subIssues" in content:
             issues.append(dict(content, state=content["issueState"]))

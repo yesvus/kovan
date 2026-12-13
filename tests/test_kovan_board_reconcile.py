@@ -32,9 +32,6 @@ class BoardReconcileTest(unittest.TestCase):
             ("MOVE", "yesvus/ops#11", "P1", "In progress"),
             ("ADD", "yesvus/ops#12", "P2", ""),
             ("MOVE", "yesvus/ops#12", "P2", "In review"),
-            ("MOVE", "yesvus/ops#1", "I1", "In review"),
-            ("MOVE", "yesvus/kule#2", "I2", "In review"),
-            ("MOVE", "yesvus/ops#7", "I7", "In review"),
             ("ASSIGN", "yesvus/ops#12", "P2", "yesvus"),
             ("FIELD", "yesvus/ops#12", "P2", "Merge"),
             ("MOVE", "yesvus/ops#12", "P2", "Waiting Human"),
@@ -429,12 +426,40 @@ class BoardReconcileTest(unittest.TestCase):
             ("UNASSIGN", "yesvus/ops#13", "P3", "yesvus"),
         ])
 
+    def test_open_pr_updates_retained_issue_card(self):
+        issue = self.issues[0]
+        draft = dict(self.prs[4], closing=[issue])
+        ready = dict(self.prs[3], body="Refs #1")
+        self.board["cards"]["P5"]["status"] = "In progress"
+        for current, prs, expected in (
+            ("In review", [draft], [("MOVE", "yesvus/ops#1", "I1", "In progress")]),
+            ("In progress", [draft], []),
+            ("In progress", [ready], [("MOVE", "yesvus/ops#1", "I1", "In review")]),
+            ("In progress", [ready, draft], [("MOVE", "yesvus/ops#1", "I1", "In review")]),
+        ):
+            with self.subTest(current=current, prs=[pr["id"] for pr in prs]):
+                self.board["cards"]["I1"]["status"] = current
+                self.assertEqual(reconcile.plan(self.board, prs, [issue]), expected)
+
+    def test_closed_issue_without_linked_pr_moves_to_done(self):
+        fields = [dict(field, name=name) for name, field in self.board["fields"].items()]
+        issue = dict(self.issues[0], issueState="CLOSED")
+        item = dict(id="card-I1", content=issue, isArchived=False,
+                    status={"name": "Todo"}, step=None)
+        metadata = {"user": {"id": "owner", "projectV2": {"id": "project"}}}
+        with (patch.object(reconcile, "graphql", return_value=metadata),
+              patch.object(reconcile, "connection", side_effect=[fields, [item]])):
+            board, issues = reconcile.fetch_board()
+        self.assertEqual(reconcile.plan(board, [], issues), [
+            ("MOVE", "yesvus/ops#1", "I1", "Done"),
+        ])
+
     def test_finished_pr_updates_retained_issue_card(self):
         fields = [dict(field, name=name) for name, field in self.board["fields"].items()]
         for pr_state, issue_state, expected in (
             ("MERGED", "OPEN", "Backlog"),
             ("MERGED", "CLOSED", "Done"),
-            ("CLOSED", "OPEN", "Backlog"),
+            ("CLOSED", "OPEN", "Todo"),
         ):
             with self.subTest(pr_state=pr_state, issue_state=issue_state):
                 issue = dict(self.issues[0], issueState=issue_state)
@@ -464,16 +489,16 @@ class BoardReconcileTest(unittest.TestCase):
                 connection.assert_called_with("yesvus/ops#15 closing issues", "P5",
                                               "PullRequest", "closingIssuesReferences",
                                               reconcile.IDENTITY)
-                self.assertEqual(reconcile.plan(board, prs, issues), [
-                    ("MOVE", "yesvus/ops#1", "I1", expected),
-                    ("MOVE", "yesvus/ops#15", "P5", "Done"),
-                ])
+                issue_move = ("MOVE", "yesvus/ops#1", "I1", expected)
+                pr_move = ("MOVE", "yesvus/ops#15", "P5", "Done")
+                self.assertEqual(reconcile.plan(board, prs, issues), [issue_move, pr_move])
                 open_pr = dict(self.prs[4], state="OPEN", body="Refs #1", assignees=[])
                 open_pr.update(id="replacement", number=25)
                 self.assertEqual(reconcile.plan(board, [*prs, open_pr], issues), [
                     ("ADD", "yesvus/ops#25", "replacement", ""),
                     ("MOVE", "yesvus/ops#25", "replacement", "In progress"),
-                    ("MOVE", "yesvus/ops#15", "P5", "Done"),
+                    ("MOVE", "yesvus/ops#1", "I1", "Done" if issue_state == "CLOSED" else "In progress"),
+                    pr_move,
                 ])
 
     def test_merged_and_closed_pr_cards_move_to_done_and_unassign(self):
