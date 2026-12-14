@@ -29,7 +29,7 @@ class BoardReconcileTest(unittest.TestCase):
             self.board["cards"][cid]["status"] = "In progress"
         self.assertEqual(reconcile.plan(self.board, self.prs, self.issues), [
             ("ADD", "yesvus/ops#11", "P1", ""),
-            ("MOVE", "yesvus/ops#11", "P1", "In progress"),
+            ("MOVE", "yesvus/ops#11", "P1", "In review"),
             ("ADD", "yesvus/ops#12", "P2", ""),
             ("MOVE", "yesvus/ops#12", "P2", "In review"),
             ("ASSIGN", "yesvus/ops#12", "P2", "yesvus"),
@@ -122,7 +122,7 @@ class BoardReconcileTest(unittest.TestCase):
             ("MOVE", "yesvus/ops#14", "P4", "In review"),
         ])
 
-    def test_pr_not_on_board_is_added_with_status_from_draft_state(self):
+    def test_pr_not_on_board_is_added_in_review(self):
         ready = self.prs[3]
         draft = self.prs[4]
         del self.board["cards"][ready["id"]]
@@ -131,7 +131,7 @@ class BoardReconcileTest(unittest.TestCase):
             ("ADD", "yesvus/ops#14", "P4", ""),
             ("MOVE", "yesvus/ops#14", "P4", "In review"),
             ("ADD", "yesvus/ops#15", "P5", ""),
-            ("MOVE", "yesvus/ops#15", "P5", "In progress"),
+            ("MOVE", "yesvus/ops#15", "P5", "In review"),
         ])
 
     def test_draft_state_changes_respect_protected_columns(self):
@@ -165,7 +165,7 @@ class BoardReconcileTest(unittest.TestCase):
         self.assertEqual(pr["projectItems"]["nodes"], [{"project": {"number": 3}}])
         self.assertEqual(reconcile.plan(self.board, [pr], []), [
             ("ADD", "yesvus/ops#11", "P1", ""),
-            ("MOVE", "yesvus/ops#11", "P1", "In progress"),
+            ("MOVE", "yesvus/ops#11", "P1", "In review"),
         ])
 
     def test_owner_action_ignores_completed_items_and_template_placeholders(self):
@@ -183,7 +183,7 @@ class BoardReconcileTest(unittest.TestCase):
         self.assertEqual(list(reconcile.report(self.board, self.prs, self.issues, actions, now)), [
             "Waiting Human count: 4",
             "yesvus/ops#6: Waiting Human missing Human step, yesvus assignee",
-            "yesvus/ops#11: In progress without a commit for more than 2 h",
+            "yesvus/ops#11: In review without activity for 24 h",
             "yesvus/ops#14: In review without activity for 24 h",
             "yesvus/ops#15: In progress without a commit for more than 2 h",
         ])
@@ -207,7 +207,7 @@ class BoardReconcileTest(unittest.TestCase):
             "yesvus/ops#15: In progress without a commit for more than 2 h",
         ])
 
-    def test_apply_uses_runtime_ids_and_replanned_board_is_unchanged(self):
+    def test_apply_uses_runtime_ids_and_replans_new_drafts_as_in_progress(self):
         actions = reconcile.plan(self.board, self.prs, self.issues)
         cards = self.board["cards"]
         pr_by_id = {pr["id"]: pr for pr in self.prs}
@@ -241,7 +241,10 @@ class BoardReconcileTest(unittest.TestCase):
 
         with patch.object(reconcile, "graphql", side_effect=write):
             reconcile.apply(self.board, actions)
-        self.assertTrue(all(issue["id"] in cards for issue in self.issues))
+            self.assertTrue(all(issue["id"] in cards for issue in self.issues))
+            followup = reconcile.plan(self.board, self.prs, self.issues)
+            self.assertEqual(followup, [("MOVE", "yesvus/ops#11", "P1", "In progress")])
+            reconcile.apply(self.board, followup)
         self.assertEqual(reconcile.plan(self.board, self.prs, self.issues), [])
 
     def test_dry_run_only_calls_gh_with_queries(self):
@@ -277,7 +280,7 @@ class BoardReconcileTest(unittest.TestCase):
         with patch.object(reconcile.subprocess, "run", side_effect=read) as gh, redirect_stdout(output):
             self.assertEqual(reconcile.main(["--dry-run"]), 0)
         self.assertEqual(gh.call_count, 15)
-        self.assertTrue(output.getvalue().startswith("ADD yesvus/ops#11\nMOVE yesvus/ops#11 In progress\nREPORT\n"))
+        self.assertTrue(output.getvalue().startswith("ADD yesvus/ops#11\nMOVE yesvus/ops#11 In review\nREPORT\n"))
 
     def test_repository_discovery_paginates_and_skips_archives_forks_and_exclusions(self):
         first = [dict(name=f"archived-{i}", isArchived=True) for i in range(98)]
@@ -327,7 +330,7 @@ class BoardReconcileTest(unittest.TestCase):
             self.assertEqual(reconcile.main(["--dry-run", "--repos", "ops,extra"]), 0)
         discover.assert_not_called()
         self.assertEqual([call.kwargs["name"] for call in graphql.call_args_list], ["ops", "extra"])
-        self.assertIn("ADD yesvus/extra#11\nMOVE yesvus/extra#11 In progress\n", output.getvalue())
+        self.assertIn("ADD yesvus/extra#11\nMOVE yesvus/extra#11 In review\n", output.getvalue())
 
     def test_api_failure_names_operation_and_exits_nonzero(self):
         failure = subprocess.CalledProcessError(1, ["gh"], stderr="permission denied")
@@ -366,27 +369,41 @@ class BoardReconcileTest(unittest.TestCase):
         self.assertTrue(reconcile.needs_human_merge(["tools/kovan/board-reconcile.py"], ["risk:critical"]))
         self.assertTrue(reconcile.needs_human_merge([], [{"name": "risk:critical"}]))
 
-    def test_reviewed_head_gate_in_owner_action(self):
+    def test_rule_file_pr_uses_review_commit_and_required_checks(self):
         pr = self.prs[1]
-        for body in (
-            "## Owner action\nReviewed head: abcdef1\n",
-            f"## Owner action\n**Reviewed head:** `{HEAD_OID}`\n",
-            "## Owner action\n- Reviewed head: ABCDEF1234 (verified)\n",
+        pr["body"] = ""
+        self.assertEqual(reconcile.plan(self.board, [pr], []), [
+            ("ADD", "yesvus/ops#12", "P2", ""),
+            ("MOVE", "yesvus/ops#12", "P2", "In review"),
+            ("ASSIGN", "yesvus/ops#12", "P2", "yesvus"),
+            ("FIELD", "yesvus/ops#12", "P2", "Merge"),
+            ("MOVE", "yesvus/ops#12", "P2", "Waiting Human"),
+        ])
+        pr["checks"][0].update(status="IN_PROGRESS", conclusion=None)
+        self.assertEqual(reconcile.plan(self.board, [pr], []), [
+            ("ADD", "yesvus/ops#12", "P2", ""),
+            ("MOVE", "yesvus/ops#12", "P2", "In review"),
+        ])
+
+    def test_before_merge_action_waits_until_done_on_current_head(self):
+        pr = self.prs[7]
+        body = "## Owner action\nOwner action: before merge: Confirm scope"
+        for suffix, waits in (
+            ("", True),
+            (" (done on 1234567)", True),
+            (f" (done on {HEAD_OID})", False),
+            (" (done on ABCDEF1)", False),
+            (f" and after merge: Notify team (done on {HEAD_OID})", True),
         ):
-            with self.subTest(valid_body=body):
-                pr["body"] = body
-                self.assertEqual(reconcile.human_step(pr), "Merge")
-        for body in (
-            "",
-            "## Owner action\nReviewed head: [head SHA, 7+ characters]\n",
-            "## Owner action\nReviewed head: abcdef\n",
-            "## Owner action\nReviewed head: 1234567\n",
-            "## Summary\nReviewed head: abcdef1\n",
-            "## Owner action\n<!-- Reviewed head: abcdef1 -->\n",
-        ):
-            with self.subTest(invalid_body=body):
-                pr["body"] = body
-                self.assertIsNone(reconcile.human_step(pr))
+            with self.subTest(suffix=suffix):
+                pr["body"] = body + suffix
+                actions = reconcile.plan(self.board, [pr], [])
+                expected = [
+                    ("ASSIGN", "yesvus/ops#18", "P8", "yesvus"),
+                    ("FIELD", "yesvus/ops#18", "P8", "Merge"),
+                    ("MOVE", "yesvus/ops#18", "P8", "Waiting Human"),
+                ] if waits else []
+                self.assertEqual(actions, expected)
 
     def test_pending_check_run_and_normal_pr_stay_in_review(self):
         pr = self.prs[1]
@@ -402,7 +419,7 @@ class BoardReconcileTest(unittest.TestCase):
         self.board["cards"]["P3"]["human_step"] = "Decision"
         self.assertEqual(reconcile.plan(self.board, [pr], []), [])
 
-        # New push changes headRefOid so Reviewed head and Titiz review no longer match.
+        # A new push invalidates the Titiz review.
         pr["headRefOid"] = "1111111234567890abcdef1234567890abcdef12"
         actions = reconcile.plan(self.board, [pr], [])
         self.assertEqual(actions, [
@@ -496,7 +513,7 @@ class BoardReconcileTest(unittest.TestCase):
                 open_pr.update(id="replacement", number=25)
                 self.assertEqual(reconcile.plan(board, [*prs, open_pr], issues), [
                     ("ADD", "yesvus/ops#25", "replacement", ""),
-                    ("MOVE", "yesvus/ops#25", "replacement", "In progress"),
+                    ("MOVE", "yesvus/ops#25", "replacement", "In review"),
                     ("MOVE", "yesvus/ops#1", "I1", "Done" if issue_state == "CLOSED" else "In progress"),
                     pr_move,
                 ])

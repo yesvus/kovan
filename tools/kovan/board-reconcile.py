@@ -24,10 +24,11 @@ REFERENCE = re.compile(
     r"(?:(?P<repo>[\w.-]+/[\w.-]+))?#(?P<number>[1-9]\d*)\b", re.I
 )
 VERDICT = re.compile(r"^[ \t]*(?:\*\*)?Verdict:(?:\*\*)?[ \t]+(?:\*\*)?(LGTM|Comments)(?:\*\*)?[ \t]*$", re.M)
-REVIEWED_HEAD = re.compile(
-    r"^[ \t]*(?:[-*+][ \t]+)?(?:\*\*)?Reviewed[ \t]+head(?:\*\*)?:(?:\*\*)?[ \t]*`?([0-9a-fA-F]{7,40})`?(?:[ \t].*|[ \t]*)$",
-    re.I,
+OWNER_ACTION = re.compile(
+    r"^[ \t]*(?:[-*+][ \t]+)?(?:\[ \][ \t]+|(?:\*\*)?Owner action:(?:\*\*)?[ \t]*.*?)?"
+    r"\bbefore merge:[ \t]*(.*)", re.I,
 )
+DONE_ON_HEAD = re.compile(r"\(done on ([0-9a-f]{7,40})\)", re.I)
 
 
 class Action(NamedTuple):
@@ -124,31 +125,16 @@ def owner_action_section(body):
     return section[1] if section else ""
 
 
-def owner_action(body):
-    section = owner_action_section(body)
-    if not section:
-        return False
-    for line in section.splitlines():
-        if re.match(r"\s*(?:[-*+]\s+)?\[[xX]\]", line):
+def owner_action(body, head_oid=None):
+    for line in owner_action_section(body).splitlines():
+        match = OWNER_ACTION.match(line)
+        if not match:
             continue
-        match = re.search(r"\bbefore merge:[ \t]*(.*)", line, re.I)
-        if match:
-            action = re.split(r"\s+(?:and/or\s+|and\s+)?after merge:", match[1], flags=re.I)[0]
-            if action.strip().strip(".*_").lower() not in {"", "none", "n/a", "[action]"}:
-                return True
-    return False
-
-
-def reviewed_head_matches(body, head_oid):
-    if not head_oid:
-        return False
-    section = owner_action_section(body)
-    if not section:
-        return False
-    head = head_oid.lower()
-    for line in section.splitlines():
-        match = REVIEWED_HEAD.match(line)
-        if match and head.startswith(match[1].lower()):
+        action = re.split(r"\s+(?:and/or\s+|and\s+)?after merge:", match[1], flags=re.I)[0]
+        if head_oid and any(head_oid.lower().startswith(sha.lower())
+                            for sha in DONE_ON_HEAD.findall(action)):
+            continue
+        if action.strip().strip(".*_").lower() not in {"", "none", "n/a", "[action]"}:
             return True
     return False
 
@@ -164,13 +150,11 @@ def human_step(pr):
     if threads is None or any(not thread["isResolved"] for thread in threads):
         return None
     body = markdown(pr.get("body") or "")
-    if not reviewed_head_matches(body, pr.get("headRefOid")):
-        return None
     labels = pr.get("labels") or []
     if any((label["name"] if isinstance(label, dict) else label) == "risk:critical"
            for label in labels):
         return "Decision"
-    if needs_human_merge(pr.get("files") or [], labels) or owner_action(body):
+    if needs_human_merge(pr.get("files") or [], labels) or owner_action(body, pr.get("headRefOid")):
         return "Merge"
     return None
 
@@ -186,8 +170,8 @@ def plan(board, prs, issues):
         cid = pr["id"]
         if cid not in cards:
             actions.extend([Action("ADD", key(pr), cid),
-                            Action("MOVE", key(pr), cid, initial_status(pr))])
-            statuses[cid] = initial_status(pr)
+                            Action("MOVE", key(pr), cid, "In review")])
+            statuses[cid] = "In review"
 
     # Ready PRs take precedence over drafts, and open PRs over finished ones.
     linked_issues = {status: set() for status in ("In review", "In progress", "Backlog", "Todo")}
@@ -224,7 +208,8 @@ def plan(board, prs, issues):
         if card.get("isArchived"):
             continue
         desired = initial_status(pr)
-        if statuses[cid] in ACTIVE and statuses[cid] != desired:
+        # New cards enter In review. Existing cards follow the draft-state mapping.
+        if cid in cards and statuses[cid] in ACTIVE and statuses[cid] != desired:
             actions.append(Action("MOVE", key(pr), cid, desired))
             statuses[cid] = desired
         if statuses[cid] in {None, "In review", WAITING}:
