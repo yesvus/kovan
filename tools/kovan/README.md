@@ -537,14 +537,16 @@ subject to `EXCLUDED_REPOS`. Use `--repos ops,kule` to override discovery.
 Pass `--dry-run` to print the proposed actions and hygiene report with read
 access only. Verify the initial plan before running it with writes enabled.
 
-Open PRs missing from Project 5 enter In review. Existing open PR cards with
-no Status, or with Status In progress or In review, use In progress for drafts
-and In review for ready PRs. A move to Waiting Human requires a current-head
-Titiz verdict of LGTM or Comments, green required checks, zero unresolved
-review threads, and a human merge or decision. A before-merge owner action
-remains pending until its line includes `(done on <sha>)` for the current
-head. Issue changes apply to `ops`, `birted`, `titiz`, `kule`, and
-`yesvus-landing`.
+Open PRs missing from Project 5 enter In progress for drafts and In review for
+ready PRs. Existing open PR cards with no Status, or with Status In progress
+or In review, use the same mapping. A move to Waiting Human requires a
+current-head Titiz verdict of LGTM or Comments, green required checks, zero
+unresolved review threads, and a human merge or decision. The `## Owner action`
+section must also have a `Reviewed head:` value of 7 to 40 hexadecimal characters
+matching a prefix of the current head. A before-merge owner action remains
+pending until its line includes `(done on <sha>)` for the current head. The
+`before merge:` label can be plain, bold, or inline code. Issue changes apply
+to `ops`, `birted`, `titiz`, `kule`, and `yesvus-landing`.
 
 The report lists issues outside those repositories, incomplete Waiting Human
 cards, In review PRs without activity for 24 hours, and In progress PRs
