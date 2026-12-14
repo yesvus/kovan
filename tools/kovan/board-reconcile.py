@@ -28,6 +28,11 @@ REVIEWED_HEAD = re.compile(
     r"^[ \t]*(?:[-*+][ \t]+)?(?:\*\*)?Reviewed[ \t]+head(?:\*\*)?:(?:\*\*)?[ \t]*`?([0-9a-fA-F]{7,40})`?(?:[ \t].*|[ \t]*)$",
     re.I,
 )
+OWNER_ACTION = re.compile(
+    r"^[ \t]*(?:[-*+][ \t]+)?(?:\[ \][ \t]+|(?:\*\*)?Owner action:(?:\*\*)?[ \t]*.*?)?"
+    r"(?P<marker>\*\*|__|`|\b)before merge:(?P=marker)[ \t]*(?P<action>.*)", re.I,
+)
+DONE_ON_HEAD = re.compile(r"\(done on ([0-9a-f]{7,40})\)", re.I)
 
 
 class Action(NamedTuple):
@@ -124,18 +129,17 @@ def owner_action_section(body):
     return section[1] if section else ""
 
 
-def owner_action(body):
-    section = owner_action_section(body)
-    if not section:
-        return False
-    for line in section.splitlines():
-        if re.match(r"\s*(?:[-*+]\s+)?\[[xX]\]", line):
+def owner_action(body, head_oid=None):
+    for line in owner_action_section(body).splitlines():
+        match = OWNER_ACTION.match(line)
+        if not match:
             continue
-        match = re.search(r"\bbefore merge:[ \t]*(.*)", line, re.I)
-        if match:
-            action = re.split(r"\s+(?:and/or\s+|and\s+)?after merge:", match[1], flags=re.I)[0]
-            if action.strip().strip(".*_").lower() not in {"", "none", "n/a", "[action]"}:
-                return True
+        action = re.split(r"\s+(?:and/or\s+|and\s+)?after merge:", match["action"], flags=re.I)[0]
+        if head_oid and any(head_oid.lower().startswith(sha.lower())
+                            for sha in DONE_ON_HEAD.findall(action)):
+            continue
+        if action.strip().strip(".*_").lower() not in {"", "none", "n/a", "[action]"}:
+            return True
     return False
 
 
@@ -170,7 +174,7 @@ def human_step(pr):
     if any((label["name"] if isinstance(label, dict) else label) == "risk:critical"
            for label in labels):
         return "Decision"
-    if needs_human_merge(pr.get("files") or [], labels) or owner_action(body):
+    if needs_human_merge(pr.get("files") or [], labels) or owner_action(body, pr.get("headRefOid")):
         return "Merge"
     return None
 
@@ -185,9 +189,10 @@ def plan(board, prs, issues):
     for pr in open_prs:
         cid = pr["id"]
         if cid not in cards:
+            status = initial_status(pr)
             actions.extend([Action("ADD", key(pr), cid),
-                            Action("MOVE", key(pr), cid, initial_status(pr))])
-            statuses[cid] = initial_status(pr)
+                            Action("MOVE", key(pr), cid, status)])
+            statuses[cid] = status
 
     # Ready PRs take precedence over drafts, and open PRs over finished ones.
     linked_issues = {status: set() for status in ("In review", "In progress", "Backlog", "Todo")}

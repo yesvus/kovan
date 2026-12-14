@@ -127,12 +127,20 @@ class BoardReconcileTest(unittest.TestCase):
         draft = self.prs[4]
         del self.board["cards"][ready["id"]]
         del self.board["cards"][draft["id"]]
-        self.assertEqual(reconcile.plan(self.board, [ready, draft], []), [
+        actions = reconcile.plan(self.board, [ready, draft], [])
+        self.assertEqual(actions, [
             ("ADD", "yesvus/ops#14", "P4", ""),
             ("MOVE", "yesvus/ops#14", "P4", "In review"),
             ("ADD", "yesvus/ops#15", "P5", ""),
             ("MOVE", "yesvus/ops#15", "P5", "In progress"),
         ])
+
+        for kind, _, cid, status in actions:
+            if kind == "MOVE":
+                self.board["cards"][cid] = dict(status=status, isArchived=False)
+        for pr in (ready, draft):
+            with self.subTest(draft=pr["isDraft"]):
+                self.assertEqual(reconcile.plan(self.board, [pr], []), [])
 
     def test_draft_state_changes_respect_protected_columns(self):
         pr = self.prs[5]
@@ -388,6 +396,63 @@ class BoardReconcileTest(unittest.TestCase):
                 pr["body"] = body
                 self.assertIsNone(reconcile.human_step(pr))
 
+    def test_rule_file_pr_uses_review_commit_and_required_checks(self):
+        pr = self.prs[1]
+        self.assertEqual(reconcile.plan(self.board, [pr], []), [
+            ("ADD", "yesvus/ops#12", "P2", ""),
+            ("MOVE", "yesvus/ops#12", "P2", "In review"),
+            ("ASSIGN", "yesvus/ops#12", "P2", "yesvus"),
+            ("FIELD", "yesvus/ops#12", "P2", "Merge"),
+            ("MOVE", "yesvus/ops#12", "P2", "Waiting Human"),
+        ])
+        pr["checks"][0].update(status="IN_PROGRESS", conclusion=None)
+        self.assertEqual(reconcile.plan(self.board, [pr], []), [
+            ("ADD", "yesvus/ops#12", "P2", ""),
+            ("MOVE", "yesvus/ops#12", "P2", "In review"),
+        ])
+
+    def test_rule_file_pr_with_stale_reviewed_head_stays_in_review(self):
+        pr = self.prs[1]
+        self.board["cards"]["P2"] = dict(status="In review", isArchived=False)
+        self.assertEqual(reconcile.human_step(pr), "Merge")
+        pr["body"] = "## Owner action\nReviewed head: 1234567\n"
+        self.assertEqual(reconcile.plan(self.board, [pr], []), [])
+
+    def test_before_merge_action_waits_until_done_on_current_head(self):
+        pr = self.prs[7]
+        body = "## Owner action\nReviewed head: abcdef1\nOwner action: before merge: Confirm scope"
+        for suffix, waits in (
+            ("", True),
+            (" (done on 1234567)", True),
+            (f" (done on {HEAD_OID})", False),
+            (" (done on ABCDEF1)", False),
+            (f" and after merge: Notify team (done on {HEAD_OID})", True),
+        ):
+            with self.subTest(suffix=suffix):
+                pr["body"] = body + suffix
+                actions = reconcile.plan(self.board, [pr], [])
+                expected = [
+                    ("ASSIGN", "yesvus/ops#18", "P8", "yesvus"),
+                    ("FIELD", "yesvus/ops#18", "P8", "Merge"),
+                    ("MOVE", "yesvus/ops#18", "P8", "Waiting Human"),
+                ] if waits else []
+                self.assertEqual(actions, expected)
+
+    def test_before_merge_action_label_forms(self):
+        pr = self.prs[7]
+        for line in (
+            "- [ ] **before merge:** Confirm scope",
+            "- Owner action: **before merge:** x",
+            "- `before merge:` x",
+            "__before merge:__ x",
+            "- Owner action: before merge: Owner merges the rule-file change",
+        ):
+            for done in (False, True):
+                with self.subTest(line=line, done=done):
+                    suffix = f" (done on {HEAD_OID})" if done else ""
+                    pr["body"] = f"## Owner action\nReviewed head: abcdef1\n{line}{suffix}"
+                    self.assertEqual(reconcile.human_step(pr), None if done else "Merge")
+
     def test_pending_check_run_and_normal_pr_stay_in_review(self):
         pr = self.prs[1]
         pr["checks"] = [{"isRequired": True, "status": "IN_PROGRESS", "conclusion": None}]
@@ -402,7 +467,7 @@ class BoardReconcileTest(unittest.TestCase):
         self.board["cards"]["P3"]["human_step"] = "Decision"
         self.assertEqual(reconcile.plan(self.board, [pr], []), [])
 
-        # New push changes headRefOid so Reviewed head and Titiz review no longer match.
+        # A new push invalidates the Titiz review.
         pr["headRefOid"] = "1111111234567890abcdef1234567890abcdef12"
         actions = reconcile.plan(self.board, [pr], [])
         self.assertEqual(actions, [
