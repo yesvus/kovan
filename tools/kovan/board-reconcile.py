@@ -12,7 +12,7 @@ import sys
 from typing import NamedTuple
 
 OWNER = "yesvus"
-CORE_REPOS = ("ops", "birted", "titiz", "kule", "yesvus-landing")
+CORE_REPOS = ("ops", "birted", "titiz", "kule", "yesvus-landing", "birtedcom", "kovan")
 EXCLUDED_REPOS = ()
 ACTIVE = {"In progress", "In review"}
 WAITING = "Waiting Human"

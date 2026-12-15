@@ -284,7 +284,7 @@ class BoardReconcileTest(unittest.TestCase):
         output = io.StringIO()
         with patch.object(reconcile.subprocess, "run", side_effect=read) as gh, redirect_stdout(output):
             self.assertEqual(reconcile.main(["--dry-run"]), 0)
-        self.assertEqual(gh.call_count, 15)
+        self.assertEqual(gh.call_count, 19)
         self.assertTrue(output.getvalue().startswith("ADD yesvus/ops#11\nMOVE yesvus/ops#11 In progress\nREPORT\n"))
 
     def test_repository_discovery_paginates_and_skips_archives_forks_and_exclusions(self):
@@ -640,3 +640,77 @@ class BoardReconcileTest(unittest.TestCase):
               patch.object(reconcile, "fetch_review") as fetch_review):
             reconcile.fetch_prs(self.board, ["ops"])
         fetch_review.assert_called_once()
+
+    def test_birtedcom_and_kovan_are_core_repos_and_add_missing_prs(self):
+        self.assertIn("birtedcom", reconcile.CORE_REPOS)
+        self.assertIn("kovan", reconcile.CORE_REPOS)
+        birtedcom_issue = {"id": "I-birtedcom-1", "number": 1, "repository": {"nameWithOwner": "yesvus/birtedcom"}}
+        kovan_issue = {"id": "I-kovan-1", "number": 1, "repository": {"nameWithOwner": "yesvus/kovan"}}
+        self.assertTrue(reconcile.is_core_issue(birtedcom_issue))
+        self.assertTrue(reconcile.is_core_issue(kovan_issue))
+
+        ready = dict(self.prs[4], id="P-birtedcom-1049", number=1049,
+                     repository={"nameWithOwner": "yesvus/birtedcom"}, isDraft=False)
+        draft = dict(self.prs[4], id="P-kovan-17", number=17,
+                     repository={"nameWithOwner": "yesvus/kovan"}, isDraft=True)
+        self.assertEqual(reconcile.plan(self.board, [ready, draft], []), [
+            ("ADD", "yesvus/birtedcom#1049", "P-birtedcom-1049", ""),
+            ("MOVE", "yesvus/birtedcom#1049", "P-birtedcom-1049", "In review"),
+            ("ADD", "yesvus/kovan#17", "P-kovan-17", ""),
+            ("MOVE", "yesvus/kovan#17", "P-kovan-17", "In progress"),
+        ])
+
+    def test_dry_run_fetches_and_adds_birtedcom_and_kovan_prs(self):
+        ready_raw = dict(
+            self.prs[4], id="P-birtedcom-1049", number=1049,
+            repository={"nameWithOwner": "yesvus/birtedcom"}, isDraft=False,
+            createdAt="2026-12-05T05:00:00Z", assignees={"nodes": []},
+            labels={"nodes": [], "pageInfo": {"hasNextPage": False}},
+            commits={"nodes": [{"commit": {"oid": HEAD_OID, "committedDate": "2026-12-05T05:00:00Z",
+                                              "statusCheckRollup": None}}]},
+        )
+        draft_raw = dict(
+            self.prs[4], id="P-kovan-17", number=17,
+            repository={"nameWithOwner": "yesvus/kovan"}, isDraft=True,
+            createdAt="2026-12-05T05:00:00Z", assignees={"nodes": []},
+            labels={"nodes": [], "pageInfo": {"hasNextPage": False}},
+            commits={"nodes": [{"commit": {"oid": HEAD_OID, "committedDate": "2026-12-05T05:00:00Z",
+                                              "statusCheckRollup": None}}]},
+        )
+        prs_by_repo = {"birtedcom": [ready_raw], "kovan": [draft_raw]}
+
+        def read(cmd, *, input=None, **kwargs):
+            request = json.loads(input)
+            query = request["query"].strip()
+            if "projectV2(number: 5)" in query:
+                data = {"user": {"id": "owner", "projectV2": {"id": "project"}}}
+            elif "repositoryOwner(login:" in query:
+                data = {"repositoryOwner": {"repositories": {
+                    "nodes": [dict(name=name, isArchived=False) for name in reconcile.CORE_REPOS],
+                    "pageInfo": {"hasNextPage": False, "endCursor": None},
+                }}}
+            elif "repository(owner:" in query:
+                data = {"repository": {"id": request["variables"]["name"]}}
+            else:
+                fields = {
+                    "fields": [dict(field, name=name) for name, field in self.board["fields"].items()],
+                    "items": [],
+                    "pullRequests": prs_by_repo.get(request["variables"]["id"], []),
+                    "closingIssuesReferences": [],
+                }
+                field = next(name for name in fields if f"{name}(first:" in query)
+                data = {"node": {field: {"nodes": fields[field], "pageInfo": {"hasNextPage": False}}}}
+            return subprocess.CompletedProcess(cmd, 0, json.dumps({"data": data}), "")
+
+        output = io.StringIO()
+        with (patch.object(reconcile.subprocess, "run", side_effect=read),
+              patch.object(reconcile, "fetch_review"),
+              redirect_stdout(output)):
+            self.assertEqual(reconcile.main(["--dry-run"]), 0)
+        lines = output.getvalue().splitlines()
+        self.assertEqual(lines[:4], [
+            "ADD yesvus/birtedcom#1049",
+            "MOVE yesvus/birtedcom#1049 In review",
+            "ADD yesvus/kovan#17",
+            "MOVE yesvus/kovan#17 In progress",
+        ])
