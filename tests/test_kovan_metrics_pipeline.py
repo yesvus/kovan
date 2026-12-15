@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -252,6 +253,83 @@ class KovanMetricsPipelineRenderTests(unittest.TestCase):
 
         self.assertIn("kovan_jobs_running 2\n", output)
         self.assertIn("kovan_metrics_read_errors 0\n", output)
+
+
+class KovanFetchPRTimelineTests(unittest.TestCase):
+    def fetch_timeline(self, *, check_runs=(), reviews=(), required_checks=""):
+        script = Path(__file__).resolve().parents[1] / "tools/kovan/fetch-pr-timeline.sh"
+        repo = "repos/example/project"
+        responses = {
+            f"{repo}/pulls/1": {
+                "number": 1, "head": {"sha": "current"}, "user": {"login": "author"},
+                "merged_at": "2026-11-27T11:00:00Z", "merge_commit_sha": "merge",
+            },
+            f"{repo}/commits/current/check-runs?per_page=100": [{"check_runs": list(check_runs)}],
+            f"{repo}/pulls/1/reviews?per_page=100": [list(reviews)],
+            f"{repo}/issues/1/events?per_page=100": [[]],
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            gh = Path(tmp) / "gh"
+            gh.write_text(
+                "#!/usr/bin/env python3\n"
+                "import json, sys\n"
+                f"responses = {responses!r}\n"
+                "assert sys.argv[1] == 'api'\n"
+                "print(json.dumps(responses[sys.argv[-1]]))\n",
+                encoding="utf-8",
+            )
+            gh.chmod(0o755)
+            output = subprocess.check_output(
+                ["bash", str(script), "--repo", "example/project", "1"],
+                env=dict(os.environ, PATH=f"{tmp}{os.pathsep}{os.environ['PATH']}",
+                         KOVAN_REQUIRED_CHECKS=required_checks),
+                text=True,
+            )
+        entry, = json.loads(output)["prs"]
+        return entry
+
+    def test_only_required_checks_determine_completion(self):
+        def completed(name, minute):
+            return dict(name=name, status="completed", completed_at=f"2026-11-27T10:{minute}:00Z")
+
+        required = [completed("unit tests", "10"), completed("lint", "20")]
+        for optional in (completed("optional", "30"), dict(name="optional", status="in_progress")):
+            with self.subTest(optional=optional):
+                entry = self.fetch_timeline(
+                    check_runs=[*required, optional], required_checks="unit tests, lint",
+                )
+                self.assertEqual(entry["checks_completed_at"], "2026-11-27T10:20:00Z")
+
+        entry = self.fetch_timeline(check_runs=required[:1], required_checks="unit tests,lint")
+        self.assertIsNone(entry["checks_completed_at"])
+        entry = self.fetch_timeline(check_runs=required)
+        self.assertIsNone(entry["checks_completed_at"])
+        entry = self.fetch_timeline(
+            check_runs=[required[0], dict(name="lint", status="in_progress")],
+            required_checks="unit tests,lint",
+        )
+        self.assertIsNone(entry["checks_completed_at"])
+
+    def test_independent_reviews_must_match_pr_head(self):
+        def review(login, sha, minute):
+            return dict(
+                user={"login": login}, commit_id=sha, submitted_at=f"2026-11-27T10:{minute}:00Z",
+            )
+
+        stale = [
+            review("titiz", "older", "10"), review("reviewer", "older", "11"),
+            review("coderabbit", "merge", "12"), review("reviewer", None, "13"),
+        ]
+        orchestrator = review("yesvus-orchestrator", "older", "14")
+        for reviews, expected in (
+            (stale, None),
+            ([*stale, review("reviewer", "current", "20")], "2026-11-27T10:20:00Z"),
+            ([*stale, review("titiz", "current", "30")], "2026-11-27T10:30:00Z"),
+        ):
+            with self.subTest(expected=expected):
+                entry = self.fetch_timeline(reviews=[*reviews, orchestrator])
+                self.assertEqual(entry["independent_review_at"], expected)
+                self.assertEqual(entry["orchestrator_action_at"], orchestrator["submitted_at"])
 
 
 if __name__ == "__main__":

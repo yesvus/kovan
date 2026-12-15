@@ -558,12 +558,12 @@ def lead_time(batch, start, night, end, github_records):
         ready_points = [t for t in (checks_completed_at, independent_review_at) if t is not None]
         ready_at = max(ready_points) if ready_points else None
         action_points = [
-            t for t in (orchestrator_action_at, earliest_fix_start, merged_at)
-            if t is not None and (ready_at is None or t >= ready_at)
+            t for t in (orchestrator_action_at, earliest_fix_start, owner_wait_started_at, merged_at)
+            if t is not None
         ]
         first_action = min(action_points) if action_points else None
         orchestrator_review_wait = (
-            (first_action - ready_at).total_seconds()
+            max(0.0, (first_action - ready_at).total_seconds())
             if ready_at is not None and first_action is not None
             else None
         )

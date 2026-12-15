@@ -246,6 +246,24 @@ class KovanStatsTests(unittest.TestCase):
             data = json.loads(run_stats("--json", "--github-data", github_data, batch=batch))
         return data["lead_time"]
 
+    def test_orchestrator_review_ends_when_owner_wait_starts(self):
+        for owner_start, expected_review in (("05:20", 600.0), ("05:05", 0.0)):
+            with self.subTest(owner_start=owner_start):
+                lead = self.lead_time_from(
+                    [],
+                    [{
+                        "number": 7,
+                        "created_at": "2026-11-30T05:00:00Z",
+                        "independent_review_at": "2026-11-30T05:10:00Z",
+                        "owner_wait_started_at": f"2026-11-30T{owner_start}:00Z",
+                        "owner_wait_ended_at": "2026-11-30T05:40:00Z",
+                        "orchestrator_action_at": "2026-11-30T05:30:00Z",
+                        "merged_at": "2026-11-30T05:45:00Z",
+                    }],
+                )
+                entry, = lead["by_pr"]
+                self.assertEqual(entry["phases"]["orchestrator_review_wait"], expected_review)
+
     def test_url_outcome_matches_number_only_github_record(self):
         pr = "https://github.com/acme/site/pull/7"
         lead = self.lead_time_from(
