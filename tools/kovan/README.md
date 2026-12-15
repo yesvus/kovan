@@ -546,7 +546,7 @@ section must also have a `Reviewed head:` value of 7 to 40 hexadecimal character
 matching a prefix of the current head. A before-merge owner action remains
 pending until its line includes `(done on <sha>)` for the current head. The
 `before merge:` label can be plain, bold, or inline code. Issue changes apply
-to `ops`, `birted`, `titiz`, `kule`, and `yesvus-landing`.
+to `ops`, `birted`, `titiz`, `kule`, `yesvus-landing`, `birtedcom`, and `kovan`.
 
 The report lists issues outside those repositories, incomplete Waiting Human
 cards, In review PRs without activity for 24 hours, and In progress PRs
