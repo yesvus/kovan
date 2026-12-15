@@ -333,6 +333,14 @@ class KovanFetchPRTimelineTests(unittest.TestCase):
         )
         self.assertIsNone(entry["checks_completed_at"])
 
+    def test_unset_required_checks_requires_completed_at_on_all_runs(self):
+        runs = [
+            dict(name="lint", status="completed", completed_at="2026-11-27T10:20:00Z"),
+            dict(name="unit tests", status="completed"),
+        ]
+        entry = self.fetch_timeline(check_runs=runs, required_checks=None)
+        self.assertIsNone(entry["checks_completed_at"])
+
     def test_required_check_name_can_contain_a_comma(self):
         name = "test (ubuntu-latest, 3.12)"
         runs = [

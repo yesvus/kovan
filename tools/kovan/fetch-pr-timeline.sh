@@ -162,10 +162,10 @@ for pr_dir in sorted(records_dir.iterdir()):
             run.get("status") == "completed" and run.get("completed_at") for run in required_runs
         ):
             checks_completed_at = max(run["completed_at"] for run in required_runs)
-    elif all(run.get("status") == "completed" for run in check_runs):
-        checks_completed_at = max(
-            (run["completed_at"] for run in check_runs if run.get("completed_at")), default=None,
-        )
+    elif check_runs and all(
+        run.get("status") == "completed" and run.get("completed_at") for run in check_runs
+    ):
+        checks_completed_at = max(run["completed_at"] for run in check_runs)
 
     independent_times = []
     fallback_review_times = []
