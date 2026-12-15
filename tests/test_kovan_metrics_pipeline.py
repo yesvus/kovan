@@ -279,13 +279,24 @@ class KovanFetchPRTimelineTests(unittest.TestCase):
                 encoding="utf-8",
             )
             gh.chmod(0o755)
-            output = subprocess.check_output(
+            env = dict(os.environ, PATH=f"{tmp}{os.pathsep}{os.environ['PATH']}")
+            if required_checks is None:
+                env.pop("KOVAN_REQUIRED_CHECKS", None)
+            else:
+                env["KOVAN_REQUIRED_CHECKS"] = required_checks
+            result = subprocess.run(
                 ["bash", str(script), "--repo", "example/project", "1"],
-                env=dict(os.environ, PATH=f"{tmp}{os.pathsep}{os.environ['PATH']}",
-                         KOVAN_REQUIRED_CHECKS=required_checks),
+                env=env,
+                capture_output=True,
+                check=True,
                 text=True,
             )
-        entry, = json.loads(output)["prs"]
+        entry, = json.loads(result.stdout)["prs"]
+        if not required_checks:
+            self.assertEqual(len(result.stderr.splitlines()), 1)
+            self.assertIn("Warning: KOVAN_REQUIRED_CHECKS", result.stderr)
+        else:
+            self.assertEqual(result.stderr, "")
         return entry
 
     def test_only_required_checks_determine_completion(self):
@@ -296,19 +307,44 @@ class KovanFetchPRTimelineTests(unittest.TestCase):
         for optional in (completed("optional", "30"), dict(name="optional", status="in_progress")):
             with self.subTest(optional=optional):
                 entry = self.fetch_timeline(
-                    check_runs=[*required, optional], required_checks="unit tests, lint",
+                    check_runs=[*required, optional], required_checks="unit tests; lint",
                 )
                 self.assertEqual(entry["checks_completed_at"], "2026-11-27T10:20:00Z")
 
-        entry = self.fetch_timeline(check_runs=required[:1], required_checks="unit tests,lint")
+        entry = self.fetch_timeline(check_runs=required[:1], required_checks="unit tests;lint")
         self.assertIsNone(entry["checks_completed_at"])
         entry = self.fetch_timeline(check_runs=required)
-        self.assertIsNone(entry["checks_completed_at"])
+        self.assertEqual(entry["checks_completed_at"], "2026-11-27T10:20:00Z")
         entry = self.fetch_timeline(
             check_runs=[required[0], dict(name="lint", status="in_progress")],
-            required_checks="unit tests,lint",
+            required_checks="unit tests;lint",
         )
         self.assertIsNone(entry["checks_completed_at"])
+
+    def test_unset_required_checks_uses_latest_completion_across_all_runs(self):
+        runs = [
+            dict(name="lint", status="completed", completed_at="2026-11-27T10:20:00Z"),
+            dict(name="unit tests", status="completed", completed_at="2026-11-27T10:10:00Z"),
+        ]
+        entry = self.fetch_timeline(check_runs=runs, required_checks=None)
+        self.assertEqual(entry["checks_completed_at"], "2026-11-27T10:20:00Z")
+        entry = self.fetch_timeline(
+            check_runs=[*runs, dict(name="optional", status="in_progress")], required_checks=None,
+        )
+        self.assertIsNone(entry["checks_completed_at"])
+
+    def test_required_check_name_can_contain_a_comma(self):
+        name = "test (ubuntu-latest, 3.12)"
+        runs = [
+            dict(name=name, status="completed", completed_at="2026-11-27T10:20:00Z"),
+            dict(name="lint", status="completed", completed_at="2026-11-27T10:10:00Z"),
+        ]
+        for delimiter in (";", "\n"):
+            with self.subTest(delimiter=delimiter):
+                entry = self.fetch_timeline(
+                    check_runs=runs, required_checks=f"{name}{delimiter}lint",
+                )
+                self.assertEqual(entry["checks_completed_at"], "2026-11-27T10:20:00Z")
 
     def test_independent_reviews_must_match_pr_head(self):
         def review(login, sha, minute):
