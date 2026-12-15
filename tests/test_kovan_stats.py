@@ -235,16 +235,67 @@ class KovanStatsTests(unittest.TestCase):
         # Hour 7 (12:00-13:00Z) sees only `later`, not `orphan`.
         self.assertEqual(data["hours"][7]["concurrency"]["peak"], 1)
 
-    def lead_time_from(self, outcomes, github):
+    def lead_time_from(self, outcomes, github, *, rounds=()):
         with tempfile.TemporaryDirectory() as directory:
             batch = Path(directory)
             (batch / "outcomes.jsonl").write_text(
                 "".join(json.dumps(row) + "\n" for row in outcomes), encoding="utf-8",
             )
+            (batch / "rounds.jsonl").write_text(
+                "".join(json.dumps(row) + "\n" for row in rounds), encoding="utf-8",
+            )
             github_data = batch / "github.json"
             github_data.write_text(json.dumps({"prs": github}), encoding="utf-8")
             data = json.loads(run_stats("--json", "--github-data", github_data, batch=batch))
         return data["lead_time"]
+
+    def test_orchestrator_review_ends_when_owner_wait_starts(self):
+        for owner_start, expected_review in (("05:20", 600.0), ("05:05", 1200.0)):
+            with self.subTest(owner_start=owner_start):
+                lead = self.lead_time_from(
+                    [],
+                    [{
+                        "number": 7,
+                        "created_at": "2026-11-30T05:00:00Z",
+                        "independent_review_at": "2026-11-30T05:10:00Z",
+                        "owner_wait_started_at": f"2026-11-30T{owner_start}:00Z",
+                        "owner_wait_ended_at": "2026-11-30T05:40:00Z",
+                        "orchestrator_action_at": "2026-11-30T05:30:00Z",
+                        "merged_at": "2026-11-30T05:45:00Z",
+                    }],
+                )
+                entry, = lead["by_pr"]
+                self.assertEqual(entry["phases"]["orchestrator_review_wait"], expected_review)
+
+    def test_fix_round_before_ready_keeps_positive_review_wait(self):
+        pr = "https://github.com/acme/site/pull/7"
+        lead = self.lead_time_from(
+            [],
+            [{
+                "number": 7,
+                "pr": pr,
+                "created_at": "2026-11-30T05:00:00Z",
+                "checks_completed_at": "2026-11-30T05:20:00Z",
+                "independent_review_at": "2026-11-30T05:15:00Z",
+                "orchestrator_action_at": "2026-11-30T05:25:00Z",
+                "merged_at": "2026-11-30T05:45:00Z",
+            }],
+            rounds=[
+                {
+                    "job": "job-a", "pr": pr, "round": "f1",
+                    "started_at": "2026-11-30T05:05:00Z",
+                    "finished_at": "2026-11-30T05:10:00Z",
+                },
+                {
+                    "job": "job-a", "pr": pr, "round": "f2",
+                    "started_at": "2026-11-30T05:30:00Z",
+                    "finished_at": "2026-11-30T05:35:00Z",
+                },
+            ],
+        )
+        entry, = lead["by_pr"]
+        self.assertEqual(entry["fix_round_count"], 2)
+        self.assertEqual(entry["phases"]["orchestrator_review_wait"], 300.0)
 
     def test_url_outcome_matches_number_only_github_record(self):
         pr = "https://github.com/acme/site/pull/7"

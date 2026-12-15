@@ -9,6 +9,12 @@ Usage: fetch-pr-timeline.sh [--repo OWNER/REPO] [--out FILE] [--prs-file FILE] [
 Fetches PR created_at, checks_completed_at, independent_review_at,
 orchestrator_action_at, owner_wait_started_at/ended_at, and merged_at
 using GitHub REST API calls (`gh api` only; no GraphQL, no `gh pr`).
+
+Set KOVAN_REQUIRED_CHECKS to the base branch's check run names, separated by
+newlines or semicolons. Commas within names are preserved. When configured,
+checks_completed_at is null unless every required check is present and
+completed on the PR head. When unset or empty, the script warns and uses the
+latest completion timestamp once all check runs on the PR head are complete.
 EOF
 }
 
@@ -107,6 +113,13 @@ out_file = sys.argv[2]
 
 OWNER_WAIT_LABELS = {"owner-decision"}
 ORCHESTRATOR_LOGINS = {"yesvus-orchestrator", "yesvus-orchestrator[bot]"}
+REQUIRED_CHECKS = {
+    name.strip()
+    for name in os.environ.get("KOVAN_REQUIRED_CHECKS", "").replace(";", "\n").splitlines()
+    if name.strip()
+}
+if not REQUIRED_CHECKS:
+    print("Warning: KOVAN_REQUIRED_CHECKS is unset or empty. Using all check runs.", file=sys.stderr)
 
 
 def flatten_pages(path):
@@ -136,16 +149,23 @@ for pr_dir in sorted(records_dir.iterdir()):
     if not pr_dir.is_dir():
         continue
     pr = json.loads((pr_dir / "pr.json").read_text(encoding="utf-8"))
+    head_sha = (pr.get("head") or {}).get("sha")
     check_runs = flatten_check_runs(pr_dir / "checks.json")
     reviews = flatten_pages(pr_dir / "reviews.json")
     events = flatten_pages(pr_dir / "events.json")
 
     pr_author = ((pr.get("user") or {}).get("login") or "").lower()
-    if check_runs and all(run.get("status") == "completed" for run in check_runs):
-        completed_checks = [run["completed_at"] for run in check_runs if run.get("completed_at")]
-        checks_completed_at = max(completed_checks) if completed_checks else None
-    else:
-        checks_completed_at = None
+    checks_completed_at = None
+    if REQUIRED_CHECKS:
+        required_runs = [run for run in check_runs if run.get("name") in REQUIRED_CHECKS]
+        if {run["name"] for run in required_runs} == REQUIRED_CHECKS and all(
+            run.get("status") == "completed" and run.get("completed_at") for run in required_runs
+        ):
+            checks_completed_at = max(run["completed_at"] for run in required_runs)
+    elif check_runs and all(
+        run.get("status") == "completed" and run.get("completed_at") for run in check_runs
+    ):
+        checks_completed_at = max(run["completed_at"] for run in check_runs)
 
     independent_times = []
     fallback_review_times = []
@@ -157,10 +177,14 @@ for pr_dir in sorted(records_dir.iterdir()):
         login = ((review.get("user") or {}).get("login") or "")
         if not submitted:
             continue
+        if login.lower() in ORCHESTRATOR_LOGINS:
+            orchestrator_times.append(submitted)
+            continue
+        # Use the final PR head also for merged PRs. The merge commit can have a different SHA.
+        if not head_sha or review.get("commit_id") != head_sha:
+            continue
         if is_independent_reviewer(login):
             independent_times.append(submitted)
-        elif login.lower() in ORCHESTRATOR_LOGINS:
-            orchestrator_times.append(submitted)
         elif login.lower() != pr_author:
             fallback_review_times.append(submitted)
 
