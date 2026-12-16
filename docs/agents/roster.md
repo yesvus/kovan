@@ -1,6 +1,8 @@
 # Agent roster and routing
 
-Binding for the orchestrator (today the Claude Code main session): its routing,
+Binding for the orchestrator (today the Claude Duet `kovan` channel
+coordinator, which reaches the runners through Kule `host_exec` on gurbet): its
+routing,
 quota and dispatch rules apply to every dispatch. Read it before dispatching. It
 lists what can run work, how to call it, which quota it spends and which kind of
 task goes where. The [Observed](observed.md) notes are informational; update
@@ -33,7 +35,7 @@ current models with `agy models` and `opencode models`.
 | --- | --- | --- | --- |
 | agy | `agy -p "$PROMPT" --model <m> --dangerously-skip-permissions` | `gemini-4-hydrogen-*` (entry) · `gemini-4-neon-*` (mid, default `gemini-4-neon-medium`) · `gemini-4-carbon-*` (not routed) · `gemini-3.8-flash-*` (not routed) | `antigravity` (`gemini-*`) |
 | codex | `codex exec -m <m> --dangerously-bypass-approvals-and-sandbox -C <dir> -o <out> "$PROMPT"` | `gpt-6-luna` (mechanical) · `gpt-6.2-sol` (mid) | `codex` |
-| opencode | `opencode run --auto -m <m> "$PROMPT"` | `opencode-go/deepseek-v4.1-flash` (entry, default) · `opencode-go/mimo-v2.6-flash` (entry, on trial) · `opencode-go/claude-haiku-5-5` and `opencode-go/gpt-6-luna` (not routed: small OpenCode Go caps; use the vendor account) | not tracked by onWatch |
+| opencode | `opencode run --auto -m <m> "$PROMPT"` | `opencode-go/deepseek-v4.1-flash` (entry, default) · `opencode-go/mimo-v2.6-flash` (entry, on trial) · `opencode-go/claude-haiku-5-5` and `opencode-go/gpt-6-luna` (not routed: small OpenCode Go caps; use the vendor account) | `opencode` |
 | Claude Code | main session; Agent tool for subagents | frontier model (orchestrator) · Haiku 5.5 (mechanical), Sonnet 5.5 (mid) and Opus 5.5 (rare top escalation) as subagents | `anthropic` |
 | ChatGPT web | owner pastes prompts | — | owner's plan |
 
@@ -45,6 +47,9 @@ the `opencode` container's environment holds the Owner PAT, and workers running
 in that container can read it. The pod does hold the runners' own provider
 logins, and egress is not restricted, so dispatch only issues whose body and
 scope the orchestrator has read.
+
+Until #2374 is fixed, also dispatch no issue whose body or scope carries
+untrusted external content (fetched web pages, third-party issue or PR text).
 
 ChatGPT web is human-in-the-loop. Its chat allowance has been separate from the
 codex quota, but limits depend on the model, and OpenAI has announced that Plus
@@ -91,10 +96,10 @@ exact specs.
 | Bulk mechanical work: labels, issue bodies, collecting CI and review threads | Haiku subagent | opencode `deepseek-v4.1-flash` | — |
 | Mechanical multi-file change: rename, search and replace, with a grep-checkable acceptance test | `gpt-6-luna` or Haiku subagent | opencode `deepseek-v4.1-flash` | `gpt-6.2-sol` |
 | Web research and source collection | Sonnet subagent | — | — |
-| Needs judgment: multi-file design change, CI/validator logic | `gpt-6.2-sol` or agy neon (`gemini-4-neon-medium`; `gemini-4-neon-high` only as an escalation after one failed attempt or when the scope names it) | Sonnet subagent | Opus subagent |
+| Needs judgment: multi-file design change, CI/validator logic | `gpt-6.2-sol` or agy neon (`gemini-4-neon-medium`; `gemini-4-neon-high` only as an escalation after two failed attempts or when the scope names it) | Sonnet subagent | Opus subagent |
 | Hard problem after one failed escalation | Opus subagent (sparingly) | — | orchestrator decides |
 | Design, diagnosis, security-sensitive judgment, merge decisions | orchestrator | — | — |
-| PR review | Titiz on the PR | — | — |
+| PR review | Titiz on the PR; plus an Opus final review for `risk:high` and `risk:critical` PRs | — | — |
 
 - agy hydrogen (`gemini-4-hydrogen-high`) is the default Entry executor since
   2026-12-07: the Owner observed better first-pass results than
@@ -129,7 +134,7 @@ exact specs.
   escalate to `gemini-4-neon-high`.
 - `mimo-v2.6-flash` is on trial: give it exact one-file specs and record each
   result in [Observed](observed.md).
-- Escalate after one failed attempt, not before.
+- Escalate to the next tier after an executor fails the same job twice, and record the reason on the issue.
 - An executor may call `deepseek-v4.1-flash` through opencode as a subagent for
   scouting or mechanical steps: one level deep, and the executor still verifies
   its output.
@@ -137,6 +142,10 @@ exact specs.
   (`AGENTS.md`). An Owner-invoked ChatGPT review is the Owner's own call.
 - The orchestrator verifies every result (diff, tests, bot findings) before
   merge regardless of which runner produced it.
+- Work that needs a Claude Doc or interactive back-and-forth with the Owner
+  stays in a Duet thread (interactive lane); exact-spec code work goes to the
+  runners (executor lane). State lives in the GitHub issue or PR, not only in
+  the chat.
 
 ## Quota check
 
@@ -167,8 +176,10 @@ utilization is at or above 60 % or seven-day at or above 80 %. The orchestrator
 is exempt. Executors never run on Fable; the `seven_day_scoped_fable` quota is
 kept for the orchestrator.
 
-OpenCode Go has no onWatch metric. Bound it per batch by job count, and stop
-dispatching to it when opencode reports a quota or rate-limit error.
+OpenCode Go reports `provider="opencode"` with `quota_type` `five_hour`,
+`weekly` and `monthly`. Start a new opencode job while weekly and monthly
+utilization are below 95 % and five-hour utilization is at or below 85 %; Titiz
+shares this quota, so tell the Owner when monthly passes 90 %.
 
 The orchestrator may use a banked Codex reset when the weekly quota is exhausted
 and the natural reset is more than a day away, or when a reset is close to expiry.
