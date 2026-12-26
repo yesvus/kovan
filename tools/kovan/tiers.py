@@ -21,7 +21,7 @@ TOP = "top"
 MECHANICAL_MODELS = ("gpt-6-luna",)
 ENTRY_MODELS = ("deepseek-v4.1-flash", "mimo-v2.6-flash")
 MID_MODELS = ("gpt-6.2-sol",)
-ENTRY_FAMILIES = ("gemini-4-hydrogen",)
+ENTRY_FAMILIES = ("gemini-helium", "gemini-4-hydrogen")
 MID_FAMILIES = ("gemini-4-neon",)
 TOP_FAMILIES: tuple[str, ...] = ()
 

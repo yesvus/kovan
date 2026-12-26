@@ -204,7 +204,7 @@ class DispatchAndFixGateTests(unittest.TestCase):
         # Also refused if routing.json were ever to select it.
         patched_models = {
             **routing.MODELS,
-            "hydrogen": {"runner": "agy", "model": "gemini-4-carbon-high"},
+            "helium": {"runner": "agy", "model": "gemini-4-carbon-high"},
         }
         with patch.object(routing, "MODELS", patched_models):
             with self.assertRaisesRegex(Refused, "model is not routed: gemini-4-carbon"):

@@ -199,7 +199,7 @@ with (job / ".fix.lock").open("r+") as lock:
         self.assertEqual(processes[0].wait(timeout=5), 0)
         self.assertEqual(result["pid"], processes[0].pid)
         self.assertEqual(result["runner"], "agy")
-        self.assertEqual(result["model"], MODELS["hydrogen"]["model"])
+        self.assertEqual(result["model"], MODELS["helium"]["model"])
         self.assertEqual(json.loads((self.path / "call.json").read_text()), {
             "args": ["job-1", "fix-1", result["runner"], result["model"]],
             "cwd": str(self.batch.directory), "batch": str(self.batch.directory), "spec": "Adjust the test", "stdin": "",

@@ -16,7 +16,7 @@ accounts to get around a limit.
 | --- | --- | --- | --- |
 | Claude Max | $100 | re-check | orchestrator (Claude Code); Haiku, Sonnet and Opus subagents |
 | ChatGPT Plus | $20 | ~$191 | codex `gpt-6.2-sol` and `gpt-6-luna` (metered); ChatGPT web (Owner-run; per-model limits, see Runners) |
-| Google AI Pro | 190 TRY | ~$230–313 | agy: hydrogen, neon |
+| Google AI Pro | 190 TRY | ~$230–313 | agy: helium, neon |
 | OpenCode Go | $10 | $100 | opencode `deepseek-v4.1-flash`, `mimo-v2.6-flash` |
 | Total | $130 + 190 TRY | re-check | |
 
@@ -31,7 +31,7 @@ current models with `agy models` and `opencode models`.
 
 | Runner | Invocation | Models (tier) | Quota (onWatch `provider`) |
 | --- | --- | --- | --- |
-| agy | `agy -p "$PROMPT" --model <m> --dangerously-skip-permissions` | `gemini-4-hydrogen-*` (entry) · `gemini-4-neon-*` (mid, default `gemini-4-neon-medium`) · `gemini-4-carbon-*` (not routed) · `gemini-3.8-flash-*` (not routed) | `antigravity` (`gemini-*`) |
+| agy | `agy -p "$PROMPT" --model <m> --dangerously-skip-permissions` | `gemini-helium-*` (entry) · `gemini-4-neon-*` (mid, default `gemini-4-neon-medium`) · `gemini-4-hydrogen-*` (historical entry, not routed) · `gemini-4-carbon-*` (not routed) · `gemini-3.8-flash-*` (not routed) | `antigravity` (`gemini-*`) |
 | codex | `codex exec -m <m> --dangerously-bypass-approvals-and-sandbox -C <dir> -o <out> "$PROMPT"` | `gpt-6-luna` (mechanical) · `gpt-6.2-sol` (mid) | `codex` |
 | opencode | `opencode run --auto -m <m> "$PROMPT"` | `opencode-go/deepseek-v4.1-flash` (entry, default) · `opencode-go/mimo-v2.6-flash` (entry, on trial) · `opencode-go/claude-haiku-5-5` and `opencode-go/gpt-6-luna` (not routed: small OpenCode Go caps; use the vendor account) | not tracked by onWatch |
 | Claude Code | main session; Agent tool for subagents | frontier model (orchestrator) · Haiku 5.5 (mechanical), Sonnet 5.5 (mid) and Opus 5.5 (rare top escalation) as subagents | `anthropic` |
@@ -65,16 +65,17 @@ on them.
 | Tier | Models (approximate API price in/out) | Work |
 | --- | --- | --- |
 | Mechanical | `gpt-6-luna` (0.10/0.50) · Claude Haiku 5.5 (0.10/0.50) | Changes whose completeness a named command proves (a grep with zero hits, a test); bulk labels and issue bodies; collecting CI and review threads |
-| Entry | `deepseek-v4.1-flash` (0.30/1.20) · `mimo-v2.6-flash` (0.14/0.28) · `gemini-4-hydrogen` (1.50/7.50) | Exact one- or two-file specs: docs, one test, small fixes, review fix rounds |
+| Entry | `deepseek-v4.1-flash` (0.30/1.20) · `mimo-v2.6-flash` (0.14/0.28) · `gemini-helium` (re-check) | Exact one- or two-file specs: docs, one test, small fixes, review fix rounds |
 | Mid | `gpt-6.2-sol` (1–2/5–10) · Claude Sonnet 5.5 (2/10) · `gemini-4-neon` (3/15), then Claude Opus 5.5 (4/20) at the top | Work that needs judgment; Opus is the rare escalation for hard, design or security-sensitive executor work, replacing `gemini-4-carbon`, and is not a default mid executor |
 | Frontier | the orchestrator | Design, diagnosis, merge decisions; writes no code |
 
 `gemini-4-carbon` (4/20) is no longer routed.
 Decision: [#2254](https://github.com/yesvus/ops/issues/2254).
 
-`gemini-4-hydrogen` has a mid-band list price but is routed in the Entry tier
-because its observed draw on the agy quota is low; re-check this if the
-antigravity quota drains faster than expected.
+`gemini-helium` replaces `gemini-4-hydrogen` as the routed Entry model;
+`gemini-4-hydrogen` remains in `ENTRY_FAMILIES` for historical metric and log
+classification. Re-check Entry placement if the antigravity quota drains
+faster than expected.
 
 The orchestrator manages and decides; it does not write code, and its context is
 the scarcest resource. An Opus subagent may execute as the rare top escalation.
@@ -85,9 +86,9 @@ exact specs.
 
 | Task | Executor | Fallback | Escalate to |
 | --- | --- | --- | --- |
-| Exact spec, one or two files: docs, one test, one-line fix | agy hydrogen (`gemini-4-hydrogen-high`) | opencode `deepseek-v4.1-flash` | `gpt-6-luna`, then `gpt-6.2-sol` |
-| Small review fix on a PR branch | agy hydrogen (`gemini-4-hydrogen-high`) | opencode `deepseek-v4.1-flash` | Sonnet subagent |
-| UI/UX design or redesign of a page: visual layout, tables, interaction, within existing APIs and data flow | agy hydrogen (`gemini-4-hydrogen-high`) | agy neon (`gemini-4-neon-medium`) | agy neon (`gemini-4-neon-high`, passed explicitly) |
+| Exact spec, one or two files: docs, one test, one-line fix | agy helium (`gemini-helium-high`) | opencode `deepseek-v4.1-flash` | `gpt-6-luna`, then `gpt-6.2-sol` |
+| Small review fix on a PR branch | agy helium (`gemini-helium-high`) | opencode `deepseek-v4.1-flash` | Sonnet subagent |
+| UI/UX design or redesign of a page: visual layout, tables, interaction, within existing APIs and data flow | agy helium (`gemini-helium-high`) | agy neon (`gemini-4-neon-medium`) | agy neon (`gemini-4-neon-high`, passed explicitly) |
 | Bulk mechanical work: labels, issue bodies, collecting CI and review threads | Haiku subagent | opencode `deepseek-v4.1-flash` | — |
 | Mechanical multi-file change: rename, search and replace, with a grep-checkable acceptance test | `gpt-6-luna` or Haiku subagent | opencode `deepseek-v4.1-flash` | `gpt-6.2-sol` |
 | Web research and source collection | Sonnet subagent | — | — |
@@ -96,9 +97,10 @@ exact specs.
 | Design, diagnosis, security-sensitive judgment, merge decisions | orchestrator | — | — |
 | PR review | Titiz on the PR | — | — |
 
-- agy hydrogen (`gemini-4-hydrogen-high`) is the default Entry executor since
-  2026-12-07: the Owner observed better first-pass results than
-  `deepseek-v4.1-flash`, which cuts fix rounds, and the agy quota has headroom.
+- agy helium (`gemini-helium-high`) is the default Entry executor (replacing
+  `gemini-4-hydrogen-high`, which was the default since 2026-12-07): the Owner
+  observed better first-pass results than `deepseek-v4.1-flash`, which cuts fix
+  rounds, and the agy quota has headroom.
   `deepseek-v4.1-flash` is the fallback when agy is quota-blocked; it shares the
   OpenCode Go quota with Titiz. Use either as an executor with an exact scope,
   never as an orchestrator or for open-ended reasoning.
@@ -123,9 +125,9 @@ exact specs.
   visual layout and interaction inside a page's existing APIs and data flow;
   a scope that also changes APIs, data flow or several components' behaviour
   follows the "Needs judgment" row, and system design stays with the
-  orchestrator. `gemini-4-hydrogen-high` is the executor because page design
+  orchestrator. `gemini-helium-high` is the executor because page design
   needs little reasoning. Use the fallback `gemini-4-neon-medium` only when
-  hydrogen is unavailable or quota-blocked; after one failed hydrogen attempt,
+  helium is unavailable or quota-blocked; after one failed helium attempt,
   escalate to `gemini-4-neon-high`.
 - `mimo-v2.6-flash` is on trial: give it exact one-file specs and record each
   result in [Observed](observed.md).

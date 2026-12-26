@@ -46,7 +46,7 @@ def usage(codex_short=12, codex_week=15, agy_short=20, agy_week=25):
 class RoutingTests(unittest.TestCase):
     def test_all_task_classes(self):
         expected = {
-            "exact-spec": "hydrogen", "small-review-fix": "hydrogen", "page-design": "hydrogen",
+            "exact-spec": "helium", "small-review-fix": "helium", "page-design": "helium",
             "bulk-mechanical": None, "mechanical-multi-file": "luna",
             "web-research": None, "needs-judgment": "sol",
             "hard-problem": None, "orchestrator-only": None, "pr-review": None,
@@ -129,7 +129,7 @@ class RoutingTests(unittest.TestCase):
         roster_names = {
             "deepseek": "deepseek-v4.1-flash", "mimo": "mimo-v2.6-flash",
             "luna": "gpt-6-luna", "sol": "gpt-6.2-sol",
-            "hydrogen": "agy hydrogen", "neon": "agy neon",
+            "helium": "agy helium", "neon": "agy neon",
             "neon-high": "agy neon",
             "haiku": "Haiku subagent", "sonnet": "Sonnet subagent",
             "opus": "Opus subagent",
@@ -222,7 +222,7 @@ class RoutingCliTests(unittest.TestCase):
     def test_cli_prints_runner_model_reason(self, mock_quota):
         rc, out, err = self.run_cli(["exact-spec"], env={"KOVAN_PROMETHEUS_URL": "http://prom.invalid"})
         self.assertEqual((rc, err), (0, ""))
-        self.assertEqual(out, f"{MODELS['hydrogen']['runner']} {MODELS['hydrogen']['model']} roster first choice\n")
+        self.assertEqual(out, f"{MODELS['helium']['runner']} {MODELS['helium']['model']} roster first choice\n")
         mock_quota.assert_called_once_with("http://prom.invalid")
 
     @patch("tools.kovan.routing.quota", return_value=usage(codex_short=86))

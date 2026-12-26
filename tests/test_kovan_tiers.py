@@ -25,6 +25,9 @@ class TierForTest(unittest.TestCase):
                 "deepseek-v4.1-flash-high",
                 "opencode-go/deepseek-v4.1-flash",
                 "opencode-go/mimo-v2.6-flash",
+                "gemini-helium",
+                "gemini-helium-high",
+                "gemini-helium-2-low",
                 "gemini-4-hydrogen",
                 "gemini-4-hydrogen-high",
                 "gemini-4-hydrogen-2-low",
@@ -61,7 +64,8 @@ class TierForTest(unittest.TestCase):
 
     def test_family_words_match_whole_name_segments_only(self):
         for model in ("octopus", "unsonnetted", "gemini-4-carbonated",
-                      "gemini-4-neonatal", "gemini-4-hydrogenated"):
+                      "gemini-4-neonatal", "gemini-4-hydrogenated",
+                      "gemini-heliumx"):
             with self.subTest(model=model):
                 self.assertIsNone(tiers.tier_for(model))
 
